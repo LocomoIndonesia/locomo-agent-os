@@ -14,4 +14,4 @@
 
 ## Pelaporan Kerentanan
 
-Selama repositori berstatus **private**, laporkan temuan keamanan secara langsung kepada maintainer **LocomoIndonesia** melalui kanal internal atau GitHub Security Advisory / Issue private. Jangan mempublikasikan detail kredensial atau eksploitasi di tempat publik.
+Laporkan temuan keamanan secara bertanggung jawab kepada maintainer **LocomoIndonesia** melalui GitHub Security Advisory (private vulnerability reporting) pada repositori ini. Jangan mempublikasikan detail kredensial atau eksploitasi secara terbuka sebelum patch tersedia.

@@ -13,11 +13,13 @@
    ```bash
    cp drivers/.env.example drivers/.env
    ```
-2. Isi variabel yang diperlukan di `drivers/.env`. Pastikan untuk v12:
+2. Isi variabel wajib di `drivers/.env`:
+   - `POSTGRES_PASSWORD=<password_lokal_anda>` (wajib — Compose menolak hardcoded password)
    - `EMBEDDING_MODEL=qwen2.5:1.5b`
    - `EMBEDDING_DIM=1536`
    - `OLLAMA_URL=http://ollama-local:11434`
-   - Jangan pernah meng-commit `drivers/.env`.
+   - `GEMINI_API_KEY=` *(opsional — biarkan kosong untuk mode 100% lokal)*
+   - **Jangan pernah meng-commit `drivers/.env`.**
 
 ## 3. Verifikasi Layanan
 
@@ -38,7 +40,7 @@ curl http://localhost:8000/health
    ```
 2. Kembangkan & uji perubahan di **DEV (`:8100`)**.
 3. Merge ke `dev` setelah verifikasi lulus.
-4. Setelah stabil & disetujui untuk produksi, merge `dev` → `main` dan sync ke runtime LIVE (`~/.locomo.agent`, `:8000`).
+4. Setelah stabil & disetujui untuk produksi, merge `dev` → `main` dan deploy ke runtime LIVE (`~/.locomo.agent`, `:8000`).
 
 ---
 

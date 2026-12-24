@@ -1,6 +1,13 @@
 # Roadmap — Locomo Agent OS
 
-Roadmap ini merangkum prioritas evolusi **Locomo Agent OS** dari fondasi v12 menuju *AI Software Factory* yang lebih otonom, terukur, dan siap dirilis ke publik (*open-source*).
+Roadmap ini merangkum capaian terkini dan prioritas evolusi **Locomo Agent OS** menuju *AI Software Factory* yang otonom, aman, dan terbuka.
+
+## Selesai (Baseline v12 + Open-Source Launch)
+- [x] Arsitektur modular FastAPI Gateway 9 domain (`DEV :8100` / `LIVE :8000`) & isolasi DB terpisah.
+- [x] Bootstrap Auto-Upgrade & Version Sync (`F1-04`, DEV-only) dengan verifikasi & rollback.
+- [x] Live Stream Event Bus (`F6-01`), Graphify Daemon (`F3-01`), dan `WikiSkill` search (`VECTOR(1536)`).
+- [x] Audit keamanan pra-publik (secret/path cleanup, Apache License 2.0, author `noreply` GitHub).
+- [x] Rilis publik repositori **[`LocomoIndonesia/locomo-agent-os`](https://github.com/LocomoIndonesia/locomo-agent-os)** + arsip 25 dokumen desain & riset.
 
 ## Wave 1 (P0) — Software Factory Core Loop
 - [ ] Aktivasi penuh worker loop (`claim → heartbeat → execute → verify → complete`) di `domains/agents` dengan `FOR UPDATE SKIP LOCKED` + `fencing_token`.
@@ -15,12 +22,13 @@ Roadmap ini merangkum prioritas evolusi **Locomo Agent OS** dari fondasi v12 men
 
 ## Wave 3 (P1) — Proactive / Ambient Agent Layer
 - [ ] *Proactive Decision Engine* (`Act Now / Wait / Stay Silent`) dengan *Deterministic Salience Gate*.
-- [ ] *Shadow-mode calibration* sebelum mengaktifkan notifikasi otomatis ke WPF Companion, `LocomoVoice`, dan `locomo.ibot`.
+- [ ] *Shadow-mode calibration* sebelum mengaktifkan notifikasi otomatis ke WPF Companion, `LocomoVoice`, dan kanal messaging.
 
-## Wave 4 (P2) — Temporal Memory, Interoperabilitas & Open-Source Release
+## Wave 4 (P2) — Dual-Mode Cloud Sync, Temporal Memory & Interoperabilitas
+- [ ] *Fail-Closed Privacy Scrubber*, *Schema Hash Pinning*, dan *Transactional Outbox* untuk integrasi opsional `locomo.id/mcp` (Mode B).
+- [ ] *Verification Receipts* teranonimisasi untuk publikasi *bug post-mortem* bebas *AI slop*.
 - [ ] Bi-temporal validity (`valid_from`, `valid_until`, `superseded_by`) untuk fakta & keputusan arsitektur.
 - [ ] *A2A Agent Card* (`/.well-known/agent-card.json`) melengkapi MCP.
-- [ ] Audit secret menyeluruh (`gitleaks`), finalisasi lisensi (MIT / Apache-2.0), dan transisi visibilitas repo ke **public**.
 
 ---
 
