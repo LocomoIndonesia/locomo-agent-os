@@ -1,0 +1,58 @@
+# ── Secrets & Environment ──────────────────────────────────────
+.env
+.env.*
+!.env.example
+drivers/.env
+*.key
+*.pem
+*api-key*
+*apikey*
+*secret*
+*token*
+credentials.json
+
+# ── Runtime Tenant Data & Logs ─────────────────────────────────
+docs/locomo-factory/
+docs/locomo.id/
+docs/changelogs/*.log
+*.log
+live_stream.jsonl
+error-traces.log
+scratch/
+*.bak
+*.backup
+
+# ── Python ─────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+
+# ── .NET / WPF (LocomoVoice) ───────────────────────────────────
+bin/
+obj/
+*.user
+*.suo
+.vs/
+
+# ── Node / Frontend ────────────────────────────────────────────
+node_modules/
+dist/
+
+# ── OS & Windows/WSL Artifacts ─────────────────────────────────
+*:Zone.Identifier
+*:sec.endpointdlp
+.DS_Store
+Thumbs.db
+Desktop.ini
+.vscode/
+.idea/
+
+# ── Stray / Workstation-Specific Files ─────────────────────────
+drivers/api/query.py
+drivers/api/test_card.png
+*.pubxml
+

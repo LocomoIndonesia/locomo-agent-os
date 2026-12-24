@@ -1,0 +1,27 @@
+{
+  "schema_version": "1.0.0",
+  "cycles": [
+    {
+      "cycle_id": null,
+      "lane": null,
+      "speed_mode": null,
+      "feature_name": null,
+      "timestamp_start": null,
+      "timestamp_end": null,
+      "states_executed": [],
+      "token_usage": {
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "total_tokens": 0
+      },
+      "agent_cycle_time_ms": 0,
+      "error_count": 0,
+      "architecture_risk_score": null,
+      "trust_level_applied": null,
+      "hitl_approvals": [],
+      "auto_approvals": [],
+      "decisions": [],
+      "graphify_diff_summary": null
+    }
+  ]
+}

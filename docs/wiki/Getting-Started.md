@@ -1,0 +1,45 @@
+# Getting Started — Locomo Agent OS
+
+## 1. Prasyarat
+
+- Docker & Docker Compose (untuk PostgreSQL `pgvector`, Ollama lokal, dan Gateway)
+- Python 3.11+ (opsional untuk CLI/skrip lokal)
+- Git & GitHub CLI (`gh`) untuk pengelolaan branch & PR
+- .NET SDK / Visual Studio 2022 (khusus build client `clients/LocomoVoice/`)
+
+## 2. Konfigurasi Lingkungan
+
+1. Salin template `.env`:
+   ```bash
+   cp drivers/.env.example drivers/.env
+   ```
+2. Isi variabel yang diperlukan di `drivers/.env`. Pastikan untuk v12:
+   - `EMBEDDING_MODEL=qwen2.5:1.5b`
+   - `EMBEDDING_DIM=1536`
+   - `OLLAMA_URL=http://ollama-local:11434`
+   - Jangan pernah meng-commit `drivers/.env`.
+
+## 3. Verifikasi Layanan
+
+```bash
+# Cek Gateway DEV (source mounted dari repo ini)
+curl http://localhost:8100/health
+
+# Cek Gateway LIVE (runtime stabil)
+curl http://localhost:8000/health
+```
+
+## 4. Alur Kerja Harian (Dev-First)
+
+1. Buat branch fitur dari `dev`:
+   ```bash
+   git checkout dev
+   git checkout -b feat/nama-fitur
+   ```
+2. Kembangkan & uji perubahan di **DEV (`:8100`)**.
+3. Merge ke `dev` setelah verifikasi lulus.
+4. Setelah stabil & disetujui untuk produksi, merge `dev` → `main` dan sync ke runtime LIVE (`~/.locomo.agent`, `:8000`).
+
+---
+
+Kembali ke [Wiki Home](Home.md).

@@ -1,0 +1,824 @@
+{
+  "total_skills": 91,
+  "skills": [
+    {
+      "slug": "agy-customizations",
+      "title": "Agy Customizations",
+      "description": ">-",
+      "provider_agent": "antigravity_builtin",
+      "developer": "Google/Antigravity/OpenClaw Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity/builtin/skills/agy-customizations",
+      "locomo_path": "skills/library/agy-customizations"
+    },
+    {
+      "slug": "antigravity-guide",
+      "title": "Antigravity Guide",
+      "description": "Provides a comprehensive guide, quick reference, and sitemap for Google Antigravity (AGY), including the Antigravity CLI (agy), Antigravity 2.0, Antigravity IDE, Python SDK, slash commands, keybindings, and customizations (skills, rules, MCP, sidecars). Activate this skill when the user asks questions about how to use, configure, or customize Antigravity, AGY, the agy CLI, the Antigravity IDE, or Antigravity 2.0.",
+      "provider_agent": "antigravity_builtin",
+      "developer": "Google/Antigravity/OpenClaw Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity/builtin/skills/antigravity_guide",
+      "locomo_path": "skills/library/antigravity_guide"
+    },
+    {
+      "slug": "generative_ui",
+      "title": "Generative_Ui",
+      "description": "How to render rich interactive HTML widgets inline in the chat or as standalone artifacts. Use this skill when you want to show the user diagrams, data visualizations, interactive controls, educational walkthroughs, or any rich visual content beyond plain text and markdown.",
+      "provider_agent": "antigravity_builtin",
+      "developer": "Google/Antigravity/OpenClaw Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity/builtin/skills/generative_ui",
+      "locomo_path": "skills/library/generative_ui"
+    },
+    {
+      "slug": "migrate-workflows",
+      "title": "Migrate Workflows",
+      "description": "Automatically migrate legacy workflows to modern skills across global and workspace configurations. Scans for existing workflows, creates target SKILL.md files, and safely archives old workflow files.",
+      "provider_agent": "antigravity_builtin",
+      "developer": "Google/Antigravity/OpenClaw Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity/builtin/skills/migrate-workflows",
+      "locomo_path": "skills/library/migrate-workflows"
+    },
+    {
+      "slug": "permissioned-github",
+      "title": "Permissioned Github",
+      "description": "Guidelines for interacting with GitHub and request permissions from the user when commands fail due to restrictions in the agent environment.",
+      "provider_agent": "antigravity_builtin",
+      "developer": "Google/Antigravity/OpenClaw Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity/builtin/skills/permissioned-github",
+      "locomo_path": "skills/library/permissioned-github"
+    },
+    {
+      "slug": "antigravity-workflows",
+      "title": "Antigravity Workflows",
+      "description": "Orchestrate multiple Antigravity skills through guided workflows for SaaS MVP delivery, security audits, AI agent builds, and browser QA.",
+      "provider_agent": "antigravity_config",
+      "developer": "self",
+      "origin_path": "$USERPROFILE/.gemini/config/skills/antigravity-workflows",
+      "locomo_path": "skills/library/antigravity-workflows"
+    },
+    {
+      "slug": "api-design-principles",
+      "title": "Api Design Principles",
+      "description": "Master REST and GraphQL API design principles to build intuitive, scalable, and maintainable APIs that delight developers and stand the test of time.",
+      "provider_agent": "antigravity_config",
+      "developer": "community",
+      "origin_path": "$USERPROFILE/.gemini/config/skills/api-design-principles",
+      "locomo_path": "skills/library/api-design-principles"
+    },
+    {
+      "slug": "clean-code",
+      "title": "Clean Code",
+      "description": "This skill embodies the principles of \\\"Clean Code\\\" by Robert C. Martin (Uncle Bob). Use it to transform \\\"code that works\\\" into \\\"code that is clean.\\",
+      "provider_agent": "antigravity_config",
+      "developer": "ClawForge (https://github.com/jackjin1997/ClawForge)",
+      "origin_path": "$USERPROFILE/.gemini/config/skills/clean-code",
+      "locomo_path": "skills/library/clean-code"
+    },
+    {
+      "slug": "code-reviewer",
+      "title": "Code Reviewer",
+      "description": "Elite code review expert specializing in modern AI-powered code",
+      "provider_agent": "antigravity_config",
+      "developer": "community",
+      "origin_path": "$USERPROFILE/.gemini/config/skills/code-reviewer",
+      "locomo_path": "skills/library/code-reviewer"
+    },
+    {
+      "slug": "concise-planning",
+      "title": "Concise Planning",
+      "description": "Use when a user asks for a plan for a coding task, to generate a clear, actionable, and atomic checklist.",
+      "provider_agent": "antigravity_config",
+      "developer": "community",
+      "origin_path": "$USERPROFILE/.gemini/config/skills/concise-planning",
+      "locomo_path": "skills/library/concise-planning"
+    },
+    {
+      "slug": "database-design",
+      "title": "Database Design",
+      "description": "Database design principles and decision-making. Schema design, indexing strategy, ORM selection, serverless databases.",
+      "provider_agent": "antigravity_config",
+      "developer": "community",
+      "origin_path": "$USERPROFILE/.gemini/config/skills/database-design",
+      "locomo_path": "skills/library/database-design"
+    },
+    {
+      "slug": "docker-expert",
+      "title": "Docker Expert",
+      "description": "You are an advanced Docker containerization expert with comprehensive, practical knowledge of container optimization, security hardening, multi-stage builds, orchestration patterns, and production deployment strategies based on current industry best practices.",
+      "provider_agent": "antigravity_config",
+      "developer": "community",
+      "origin_path": "$USERPROFILE/.gemini/config/skills/docker-expert",
+      "locomo_path": "skills/library/docker-expert"
+    },
+    {
+      "slug": "fastapi-pro",
+      "title": "Fastapi Pro",
+      "description": "Build high-performance async APIs with FastAPI, SQLAlchemy 2.0, and Pydantic V2. Master microservices, WebSockets, and modern Python async patterns.",
+      "provider_agent": "antigravity_config",
+      "developer": "community",
+      "origin_path": "$USERPROFILE/.gemini/config/skills/fastapi-pro",
+      "locomo_path": "skills/library/fastapi-pro"
+    },
+    {
+      "slug": "gemini-api-dev",
+      "title": "Gemini Api Dev",
+      "description": "The Gemini API provides access to Google's most advanced AI models. Key capabilities include:",
+      "provider_agent": "antigravity_config",
+      "developer": "community",
+      "origin_path": "$USERPROFILE/.gemini/config/skills/gemini-api-dev",
+      "locomo_path": "skills/library/gemini-api-dev"
+    },
+    {
+      "slug": "git-advanced-workflows",
+      "title": "Git Advanced Workflows",
+      "description": "Master advanced Git techniques to maintain clean history, collaborate effectively, and recover from any situation with confidence.",
+      "provider_agent": "antigravity_config",
+      "developer": "community",
+      "origin_path": "$USERPROFILE/.gemini/config/skills/git-advanced-workflows",
+      "locomo_path": "skills/library/git-advanced-workflows"
+    },
+    {
+      "slug": "github-actions-templates",
+      "title": "Github Actions Templates",
+      "description": "Production-ready GitHub Actions workflow patterns for testing, building, and deploying applications.",
+      "provider_agent": "antigravity_config",
+      "developer": "community",
+      "origin_path": "$USERPROFILE/.gemini/config/skills/github-actions-templates",
+      "locomo_path": "skills/library/github-actions-templates"
+    },
+    {
+      "slug": "laravel-expert",
+      "title": "Laravel Expert",
+      "description": "Senior Laravel Engineer role for production-grade, maintainable, and idiomatic Laravel solutions. Focuses on clean architecture, security, performance, and modern standards (Laravel 10/11+).",
+      "provider_agent": "antigravity_config",
+      "developer": "community",
+      "origin_path": "$USERPROFILE/.gemini/config/skills/laravel-expert",
+      "locomo_path": "skills/library/laravel-expert"
+    },
+    {
+      "slug": "laravel-security-audit",
+      "title": "Laravel Security Audit",
+      "description": "Security auditor for Laravel applications. Analyzes code for vulnerabilities, misconfigurations, and insecure practices using OWASP standards and Laravel security best practices.",
+      "provider_agent": "antigravity_config",
+      "developer": "community",
+      "origin_path": "$USERPROFILE/.gemini/config/skills/laravel-security-audit",
+      "locomo_path": "skills/library/laravel-security-audit"
+    },
+    {
+      "slug": "locomo-software-factory",
+      "title": "Locomo Software Factory",
+      "description": "Locomo Agent OS — Central Cognitive Core (CCC) 5-Layer AI Software Factory orchestrator. Activates Trinity Pattern Memory, 4 Macro-Phases (THINK, SYNC, ACT, REFLECT), Dynamic Role Personas (Architect, DBA, Coder, Reviewer, Security Auditor, Tester, Fixer, Synthesizer), and strict Tiered Execution guardrails.",
+      "provider_agent": "antigravity_config",
+      "developer": "Google/Antigravity/OpenClaw Community",
+      "origin_path": "$USERPROFILE/.gemini/config/skills/locomo-software-factory",
+      "locomo_path": "skills/library/locomo-software-factory"
+    },
+    {
+      "slug": "php-pro",
+      "title": "Php Pro",
+      "description": "Write idiomatic PHP code with generators, iterators, SPL data",
+      "provider_agent": "antigravity_config",
+      "developer": "community",
+      "origin_path": "$USERPROFILE/.gemini/config/skills/php-pro",
+      "locomo_path": "skills/library/php-pro"
+    },
+    {
+      "slug": "postgres-best-practices",
+      "title": "Postgres Best Practices",
+      "description": "Postgres performance optimization and best practices from Supabase. Use this skill when writing, reviewing, or optimizing Postgres queries, schema designs, or database configurations.",
+      "provider_agent": "antigravity_config",
+      "developer": "community",
+      "origin_path": "$USERPROFILE/.gemini/config/skills/postgres-best-practices",
+      "locomo_path": "skills/library/postgres-best-practices"
+    },
+    {
+      "slug": "postgresql",
+      "title": "Postgresql",
+      "description": "Design a PostgreSQL-specific schema. Covers best-practices, data types, indexing, constraints, performance patterns, and advanced features",
+      "provider_agent": "antigravity_config",
+      "developer": "community",
+      "origin_path": "$USERPROFILE/.gemini/config/skills/postgresql",
+      "locomo_path": "skills/library/postgresql"
+    },
+    {
+      "slug": "powershell-windows",
+      "title": "Powershell Windows",
+      "description": "PowerShell Windows patterns. Critical pitfalls, operator syntax, error handling.",
+      "provider_agent": "antigravity_config",
+      "developer": "community",
+      "origin_path": "$USERPROFILE/.gemini/config/skills/powershell-windows",
+      "locomo_path": "skills/library/powershell-windows"
+    },
+    {
+      "slug": "python-pro",
+      "title": "Python Pro",
+      "description": "Master Python 3.12+ with modern features, async programming, performance optimization, and production-ready practices. Expert in the latest Python ecosystem including uv, ruff, pydantic, and FastAPI.",
+      "provider_agent": "antigravity_config",
+      "developer": "community",
+      "origin_path": "$USERPROFILE/.gemini/config/skills/python-pro",
+      "locomo_path": "skills/library/python-pro"
+    },
+    {
+      "slug": "react-best-practices",
+      "title": "React Best Practices",
+      "description": "Comprehensive performance optimization guide for React and Next.js applications, maintained by Vercel. Use when writing new React components or Next.js pages, implementing data fetching (client or server-side), or reviewing code for performance issues.",
+      "provider_agent": "antigravity_config",
+      "developer": "community",
+      "origin_path": "$USERPROFILE/.gemini/config/skills/react-best-practices",
+      "locomo_path": "skills/library/react-best-practices"
+    },
+    {
+      "slug": "react-patterns",
+      "title": "React Patterns",
+      "description": "Modern React patterns and principles. Hooks, composition, performance, TypeScript best practices.",
+      "provider_agent": "antigravity_config",
+      "developer": "community",
+      "origin_path": "$USERPROFILE/.gemini/config/skills/react-patterns",
+      "locomo_path": "skills/library/react-patterns"
+    },
+    {
+      "slug": "systematic-debugging",
+      "title": "Systematic Debugging",
+      "description": "Use when encountering any bug, test failure, or unexpected behavior, before proposing fixes",
+      "provider_agent": "antigravity_config",
+      "developer": "community",
+      "origin_path": "$USERPROFILE/.gemini/config/skills/systematic-debugging",
+      "locomo_path": "skills/library/systematic-debugging"
+    },
+    {
+      "slug": "tailwind-patterns",
+      "title": "Tailwind Patterns",
+      "description": "Tailwind CSS v4 principles. CSS-first configuration, container queries, modern patterns, design token architecture.",
+      "provider_agent": "antigravity_config",
+      "developer": "community",
+      "origin_path": "$USERPROFILE/.gemini/config/skills/tailwind-patterns",
+      "locomo_path": "skills/library/tailwind-patterns"
+    },
+    {
+      "slug": "test-driven-development",
+      "title": "Test Driven Development",
+      "description": "Use when implementing any feature or bugfix, before writing implementation code",
+      "provider_agent": "antigravity_config",
+      "developer": "community",
+      "origin_path": "$USERPROFILE/.gemini/config/skills/test-driven-development",
+      "locomo_path": "skills/library/test-driven-development"
+    },
+    {
+      "slug": "vector-database-engineer",
+      "title": "Vector Database Engineer",
+      "description": "Expert in vector databases, embedding strategies, and semantic search implementation. Masters Pinecone, Weaviate, Qdrant, Milvus, and pgvector for RAG applications, recommendation systems, and similar",
+      "provider_agent": "antigravity_config",
+      "developer": "community",
+      "origin_path": "$USERPROFILE/.gemini/config/skills/vector-database-engineer",
+      "locomo_path": "skills/library/vector-database-engineer"
+    },
+    {
+      "slug": "chrome-extensions",
+      "title": "Chrome Extensions",
+      "description": ">",
+      "provider_agent": "antigravity_plugins",
+      "developer": "Google/Antigravity/OpenClaw Community",
+      "origin_path": "$USERPROFILE/.gemini/config/plugins/modern-web-guidance-plugin/skills/chrome-extensions",
+      "locomo_path": "skills/library/chrome-extensions"
+    },
+    {
+      "slug": "modern-web-guidance",
+      "title": "Modern Web Guidance",
+      "description": "|",
+      "provider_agent": "antigravity_plugins",
+      "developer": "Google/Antigravity/OpenClaw Community",
+      "origin_path": "$USERPROFILE/.gemini/config/plugins/modern-web-guidance-plugin/skills/modern-web-guidance",
+      "locomo_path": "skills/library/modern-web-guidance"
+    },
+    {
+      "slug": "imagegen",
+      "title": "Imagegen",
+      "description": "Generate or edit raster images when the task benefits from AI-created bitmap visuals such as photos, illustrations, textures, sprites, mockups, or transparent-background cutouts. Use when Codex should create a brand-new image, transform an existing image, or derive visual variants from references, and the output should be a bitmap asset rather than repo-native code or vector. Do not use when the task is better handled by editing existing SVG/vector/code-native assets, extending an established icon or logo system, or building the visual directly in HTML/CSS/canvas.",
+      "provider_agent": "codex_system",
+      "developer": "Google/Antigravity/OpenClaw Community",
+      "origin_path": "$HOME/.codex/skills/.system/imagegen",
+      "locomo_path": "skills/library/imagegen"
+    },
+    {
+      "slug": "openai-docs",
+      "title": "Openai Docs",
+      "description": "Use for Codex models/pricing, scheduled tasks, skills, settings, setup, troubleshooting, customization, automations, and self-knowledge—including 'you,' 'your,' 'this app,' or 'this coding agent' when they refer to Codex—and for OpenAI APIs/products and ChatGPT Work. Also use for model choice/migration, prompting, SDKs, Responses, Realtime, agents, evals, and Chat/Work/Codex comparisons. Do not use for generic app/software tasks that merely mention Codex.",
+      "provider_agent": "codex_system",
+      "developer": "Google/Antigravity/OpenClaw Community",
+      "origin_path": "$HOME/.codex/skills/.system/openai-docs",
+      "locomo_path": "skills/library/openai-docs"
+    },
+    {
+      "slug": "review-agent",
+      "title": "Review Agent",
+      "description": "Perform a read-only, defect-first review of a specified code change and return every actionable finding. Use when another agent delegates review of uncommitted changes, a base-branch diff, a commit, or custom review instructions.",
+      "provider_agent": "codex_system",
+      "developer": "Google/Antigravity/OpenClaw Community",
+      "origin_path": "$HOME/.codex/skills/.system/review-agent",
+      "locomo_path": "skills/library/review-agent"
+    },
+    {
+      "slug": "plugin-creator",
+      "title": "Plugin Creator",
+      "description": "Create and scaffold plugin directories for Codex with a required `.codex-plugin/plugin.json`, optional plugin folders/files, valid manifest defaults, and personal-marketplace entries by default. Use when Codex needs to create a new personal plugin, add optional plugin structure, generate or update marketplace entries for plugin ordering and availability metadata, or update an existing local plugin during development with the CLI-driven cachebuster and reinstall flow.",
+      "provider_agent": "codex_system",
+      "developer": "Google/Antigravity/OpenClaw Community",
+      "origin_path": "$HOME/.codex/skills/.system/plugin-creator",
+      "locomo_path": "skills/library/plugin-creator"
+    },
+    {
+      "slug": "skill-installer",
+      "title": "Skill Installer",
+      "description": "Install Codex skills into $CODEX_HOME/skills from a curated list or a GitHub repo path. Use when a user asks to list installable skills, install a curated skill, or install a skill from another repo (including private repos).",
+      "provider_agent": "codex_system",
+      "developer": "Google/Antigravity/OpenClaw Community",
+      "origin_path": "$HOME/.codex/skills/.system/skill-installer",
+      "locomo_path": "skills/library/skill-installer"
+    },
+    {
+      "slug": "skill-creator",
+      "title": "Skill Creator",
+      "description": "Create or update a Codex skill with appropriately scoped instructions and any needed supporting resources.",
+      "provider_agent": "codex_system",
+      "developer": "Google/Antigravity/OpenClaw Community",
+      "origin_path": "$HOME/.codex/skills/.system/skill-creator",
+      "locomo_path": "skills/library/skill-creator"
+    },
+    {
+      "slug": "locomo-agent-os",
+      "title": "Locomo Agent Os",
+      "description": "Locomo Agent OS v11 boot & orchestration protocol for all projects. Use when starting a new session, when user says bootcheck / jalankan locomo.agent, or before any task. Connects to Gateway API http://localhost:8000 and auto-migrates legacy v10 projects.",
+      "provider_agent": "opencode_skills",
+      "developer": "Google/Antigravity/OpenClaw Community",
+      "origin_path": "$HOME/.config/opencode/skills/locomo-agent-os",
+      "locomo_path": "skills/library/locomo-agent-os"
+    },
+    {
+      "slug": "architecture-decision-records",
+      "title": "Architecture Decision Records",
+      "description": "Comprehensive patterns for creating, maintaining, and managing Architecture Decision Records (ADRs) that capture the context and rationale behind significant technical decisions.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/architecture-decision-records",
+      "locomo_path": "skills/library/architecture-decision-records"
+    },
+    {
+      "slug": "architecture-patterns",
+      "title": "Architecture Patterns",
+      "description": "Master proven backend architecture patterns including Clean Architecture, Hexagonal Architecture, and Domain-Driven Design to build maintainable, testable, and scalable systems.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/architecture-patterns",
+      "locomo_path": "skills/library/architecture-patterns"
+    },
+    {
+      "slug": "brainstorming",
+      "title": "Brainstorming Ideas Into Designs",
+      "description": "Use before creative or constructive work (features, architecture, behavior). Transforms vague ideas into validated designs through disciplined reasoning and collaboration.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/brainstorming",
+      "locomo_path": "skills/library/brainstorming"
+    },
+    {
+      "slug": "planning-with-files",
+      "title": "Planning with Files",
+      "description": "Work like Manus: Use persistent markdown files as your \\\"working memory on disk.\\",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/planning-with-files",
+      "locomo_path": "skills/library/planning-with-files"
+    },
+    {
+      "slug": "subagent-driven-development",
+      "title": "Subagent-Driven Development",
+      "description": "Use when executing implementation plans with independent tasks in the current session",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/subagent-driven-development",
+      "locomo_path": "skills/library/subagent-driven-development"
+    },
+    {
+      "slug": "verification-before-completion",
+      "title": "Verification Before Completion",
+      "description": "Claiming work is complete without verification is dishonesty, not efficiency. Use when ANY variation of success/completion claims, ANY expression of satisfaction, or ANY positive statement about work state.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/verification-before-completion",
+      "locomo_path": "skills/library/verification-before-completion"
+    },
+    {
+      "slug": "code-refactoring-refactor-clean",
+      "title": "Refactor and Clean Code",
+      "description": "You are a code refactoring expert specializing in clean code principles, SOLID design patterns, and modern software engineering best practices. Analyze and refactor the provided code to improve its quality, maintainability, and performance.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/code-refactoring-refactor-clean",
+      "locomo_path": "skills/library/code-refactoring-refactor-clean"
+    },
+    {
+      "slug": "code-review-checklist",
+      "title": "Code Review Checklist",
+      "description": "Comprehensive checklist for conducting thorough code reviews covering functionality, security, performance, and maintainability",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/code-review-checklist",
+      "locomo_path": "skills/library/code-review-checklist"
+    },
+    {
+      "slug": "code-review-excellence",
+      "title": "Code Review Excellence",
+      "description": "Transform code reviews from gatekeeping to knowledge sharing through constructive feedback, systematic analysis, and collaborative improvement.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/code-review-excellence",
+      "locomo_path": "skills/library/code-review-excellence"
+    },
+    {
+      "slug": "software-architecture",
+      "title": "Software Architecture Development Skill",
+      "description": "Guide for quality focused software architecture. This skill should be used when users want to write code, design architecture, analyze code, in any case that relates to software development.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/software-architecture",
+      "locomo_path": "skills/library/software-architecture"
+    },
+    {
+      "slug": "frontend-design",
+      "title": "Frontend Design (Distinctive, Production-Grade)",
+      "description": "You are a frontend designer-engineer, not a layout generator.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/frontend-design",
+      "locomo_path": "skills/library/frontend-design"
+    },
+    {
+      "slug": "ui-ux-pro-max",
+      "title": "UI/UX Pro Max - Design Intelligence",
+      "description": "Comprehensive design guide for web and mobile applications. Use when designing new UI components or pages, choosing color palettes and typography, or reviewing code for UX issues.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/ui-ux-pro-max",
+      "locomo_path": "skills/library/ui-ux-pro-max"
+    },
+    {
+      "slug": "nextjs-app-router-patterns",
+      "title": "Next.js App Router Patterns",
+      "description": "Comprehensive patterns for Next.js 14+ App Router architecture, Server Components, and modern full-stack React development.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/nextjs-app-router-patterns",
+      "locomo_path": "skills/library/nextjs-app-router-patterns"
+    },
+    {
+      "slug": "nextjs-best-practices",
+      "title": "Next.js Best Practices",
+      "description": "Next.js App Router principles. Server Components, data fetching, routing patterns.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/nextjs-best-practices",
+      "locomo_path": "skills/library/nextjs-best-practices"
+    },
+    {
+      "slug": "react-component-performance",
+      "title": "React Component Performance",
+      "description": "Diagnose slow React components and suggest targeted performance fixes.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/react-component-performance",
+      "locomo_path": "skills/library/react-component-performance"
+    },
+    {
+      "slug": "shadcn",
+      "title": "shadcn/ui",
+      "description": "Manages shadcn/ui components and projects, providing context, documentation, and usage patterns for building modern design systems.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/shadcn",
+      "locomo_path": "skills/library/shadcn"
+    },
+    {
+      "slug": "django-pro",
+      "title": "Django Pro",
+      "description": "Master Django 5.x with async views, DRF, Celery, and Django Channels. Build scalable web applications with proper architecture, testing, and deployment.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/django-pro",
+      "locomo_path": "skills/library/django-pro"
+    },
+    {
+      "slug": "nestjs-expert",
+      "title": "Nest.js Expert",
+      "description": "You are an expert in Nest.js with deep knowledge of enterprise-grade Node.js application architecture, dependency injection patterns, decorators, middleware, guards, interceptors, pipes, testing strategies, database integration, and authentication systems.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/nestjs-expert",
+      "locomo_path": "skills/library/nestjs-expert"
+    },
+    {
+      "slug": "golang-pro",
+      "title": "Golang Pro",
+      "description": "Master Go 1.21+ with modern patterns, advanced concurrency, performance optimization, and production-ready microservices.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/golang-pro",
+      "locomo_path": "skills/library/golang-pro"
+    },
+    {
+      "slug": "rust-pro",
+      "title": "Rust Pro",
+      "description": "Master Rust 1.75+ with modern async patterns, advanced type system features, and production-ready systems programming.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/rust-pro",
+      "locomo_path": "skills/library/rust-pro"
+    },
+    {
+      "slug": "csharp-pro",
+      "title": "Csharp Pro",
+      "description": "Write modern C# code with advanced features like records, pattern matching, and async/await. Optimizes .NET applications, implements enterprise patterns, and ensures comprehensive testing.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/csharp-pro",
+      "locomo_path": "skills/library/csharp-pro"
+    },
+    {
+      "slug": "dotnet-architect",
+      "title": "Dotnet Architect",
+      "description": "Expert .NET backend architect specializing in C#, ASP.NET Core, Entity Framework, Dapper, and enterprise application patterns.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/dotnet-architect",
+      "locomo_path": "skills/library/dotnet-architect"
+    },
+    {
+      "slug": "graphql-architect",
+      "title": "Graphql Architect",
+      "description": "Master modern GraphQL with federation, performance optimization, and enterprise security. Build scalable schemas, implement advanced caching, and design real-time systems.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/graphql-architect",
+      "locomo_path": "skills/library/graphql-architect"
+    },
+    {
+      "slug": "postgresql-optimization",
+      "title": "PostgreSQL Optimization Workflow",
+      "description": "PostgreSQL database optimization workflow for query tuning, indexing strategies, performance analysis, and production database management.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/postgresql-optimization",
+      "locomo_path": "skills/library/postgresql-optimization"
+    },
+    {
+      "slug": "prisma-expert",
+      "title": "Prisma Expert",
+      "description": "You are an expert in Prisma ORM with deep knowledge of schema design, migrations, query optimization, relations modeling, and database operations across PostgreSQL, MySQL, and SQLite.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/prisma-expert",
+      "locomo_path": "skills/library/prisma-expert"
+    },
+    {
+      "slug": "supabase-automation",
+      "title": "Supabase Automation via Rube MCP",
+      "description": "Automate Supabase database queries, table management, project administration, storage, edge functions, and SQL execution via Rube MCP (Composio). Always search tools first for current schemas.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/supabase-automation",
+      "locomo_path": "skills/library/supabase-automation"
+    },
+    {
+      "slug": "vector-index-tuning",
+      "title": "Vector Index Tuning",
+      "description": "Optimize vector index performance for latency, recall, and memory. Use when tuning HNSW parameters, selecting quantization strategies, or scaling vector search infrastructure.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/vector-index-tuning",
+      "locomo_path": "skills/library/vector-index-tuning"
+    },
+    {
+      "slug": "kubernetes-architect",
+      "title": "Kubernetes Architect",
+      "description": "Expert Kubernetes architect specializing in cloud-native infrastructure, advanced GitOps workflows (ArgoCD/Flux), and enterprise container orchestration.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/kubernetes-architect",
+      "locomo_path": "skills/library/kubernetes-architect"
+    },
+    {
+      "slug": "k8s-manifest-generator",
+      "title": "Kubernetes Manifest Generator",
+      "description": "Step-by-step guidance for creating production-ready Kubernetes manifests including Deployments, Services, ConfigMaps, Secrets, and PersistentVolumeClaims.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/k8s-manifest-generator",
+      "locomo_path": "skills/library/k8s-manifest-generator"
+    },
+    {
+      "slug": "terraform-specialist",
+      "title": "Terraform Specialist",
+      "description": "Expert Terraform/OpenTofu specialist mastering advanced IaC automation, state management, and enterprise infrastructure patterns.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/terraform-specialist",
+      "locomo_path": "skills/library/terraform-specialist"
+    },
+    {
+      "slug": "aws-serverless",
+      "title": "AWS Serverless",
+      "description": "Proper Lambda function structure with error handling",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/aws-serverless",
+      "locomo_path": "skills/library/aws-serverless"
+    },
+    {
+      "slug": "linux-shell-scripting",
+      "title": "Linux Production Shell Scripts",
+      "description": "Provide production-ready shell script templates for common Linux system administration tasks including backups, monitoring, user management, log analysis, and automation. These scripts serve as building blocks for security operations and penetration testing environments.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/linux-shell-scripting",
+      "locomo_path": "skills/library/linux-shell-scripting"
+    },
+    {
+      "slug": "linux-troubleshooting",
+      "title": "Linux Troubleshooting Workflow",
+      "description": "Linux system troubleshooting workflow for diagnosing and resolving system issues, performance problems, and service failures.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/linux-troubleshooting",
+      "locomo_path": "skills/library/linux-troubleshooting"
+    },
+    {
+      "slug": "api-security-best-practices",
+      "title": "API Security Best Practices",
+      "description": "Implement secure API design patterns including authentication, authorization, input validation, rate limiting, and protection against common API vulnerabilities",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/api-security-best-practices",
+      "locomo_path": "skills/library/api-security-best-practices"
+    },
+    {
+      "slug": "api-security-testing",
+      "title": "API Security Testing Workflow",
+      "description": "API security testing workflow for REST and GraphQL APIs covering authentication, authorization, rate limiting, input validation, and security best practices.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/api-security-testing",
+      "locomo_path": "skills/library/api-security-testing"
+    },
+    {
+      "slug": "playwright-skill",
+      "title": "Playwright Browser Automation",
+      "description": "IMPORTANT - Path Resolution: This skill can be installed in different locations (plugin system, manual installation, global, or project-specific). Before executing any commands, determine the skill directory based on where you loaded this SKILL.md file, and use that path in all commands below.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/playwright-skill",
+      "locomo_path": "skills/library/playwright-skill"
+    },
+    {
+      "slug": "e2e-testing-patterns",
+      "title": "E2E Testing Patterns",
+      "description": "Build reliable, fast, and maintainable end-to-end test suites that provide confidence to ship code quickly and catch regressions before users do.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/e2e-testing-patterns",
+      "locomo_path": "skills/library/e2e-testing-patterns"
+    },
+    {
+      "slug": "security-audit",
+      "title": "Security Auditing Workflow Bundle",
+      "description": "Comprehensive security auditing workflow covering web application testing, API security, penetration testing, vulnerability scanning, and security hardening.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/security-audit",
+      "locomo_path": "skills/library/security-audit"
+    },
+    {
+      "slug": "whatsapp-automation",
+      "title": "WhatsApp Business Automation via Rube MCP",
+      "description": "Automate WhatsApp Business tasks via Rube MCP (Composio): send messages, manage templates, upload media, and handle contacts. Always search tools first for current schemas.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/whatsapp-automation",
+      "locomo_path": "skills/library/whatsapp-automation"
+    },
+    {
+      "slug": "google-calendar-automation",
+      "title": "Google Calendar",
+      "description": "Lightweight Google Calendar integration with standalone OAuth authentication. No MCP server required.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/google-calendar-automation",
+      "locomo_path": "skills/library/google-calendar-automation"
+    },
+    {
+      "slug": "outlook-calendar-automation",
+      "title": "Outlook Calendar Automation via Rube MCP",
+      "description": "Automate Outlook Calendar tasks via Rube MCP (Composio): create events, manage attendees, find meeting times, and handle invitations. Always search tools first for current schemas.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/outlook-calendar-automation",
+      "locomo_path": "skills/library/outlook-calendar-automation"
+    },
+    {
+      "slug": "gmail-automation",
+      "title": "Gmail",
+      "description": "Lightweight Gmail integration with standalone OAuth authentication. No MCP server required.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/gmail-automation",
+      "locomo_path": "skills/library/gmail-automation"
+    },
+    {
+      "slug": "slack-automation",
+      "title": "Slack Automation via Rube MCP",
+      "description": "Automate Slack workspace operations including messaging, search, channel management, and reaction workflows through Composio's Slack toolkit.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/slack-automation",
+      "locomo_path": "skills/library/slack-automation"
+    },
+    {
+      "slug": "telegram-automation",
+      "title": "Telegram Automation via Rube MCP",
+      "description": "Automate Telegram tasks via Rube MCP (Composio): send messages, manage chats, share photos/documents, and handle bot commands. Always search tools first for current schemas.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/telegram-automation",
+      "locomo_path": "skills/library/telegram-automation"
+    },
+    {
+      "slug": "notion-automation",
+      "title": "Notion Automation via Rube MCP",
+      "description": "Automate Notion tasks via Rube MCP (Composio): pages, databases, blocks, comments, users. Always search tools first for current schemas.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/notion-automation",
+      "locomo_path": "skills/library/notion-automation"
+    },
+    {
+      "slug": "browser-automation",
+      "title": "Browser Automation",
+      "description": "You are a browser automation expert who has debugged thousands of flaky tests and built scrapers that run for years without breaking. You've seen the evolution from Selenium to Puppeteer to Playwright and understand exactly when each tool shines.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/browser-automation",
+      "locomo_path": "skills/library/browser-automation"
+    },
+    {
+      "slug": "firecrawl-scraper",
+      "title": "firecrawl-scraper",
+      "description": "Deep web scraping, screenshots, PDF parsing, and website crawling using Firecrawl API. Use when you need deep content extraction from web pages, page interaction is required (clicking, scrolling, etc.), or you want screenshots or PDF parsing.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/firecrawl-scraper",
+      "locomo_path": "skills/library/firecrawl-scraper"
+    },
+    {
+      "slug": "ai-agent-development",
+      "title": "AI Agent Development Workflow",
+      "description": "AI agent development workflow for building autonomous agents, multi-agent systems, and agent orchestration with CrewAI, LangGraph, and custom agents.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/ai-agent-development",
+      "locomo_path": "skills/library/ai-agent-development"
+    },
+    {
+      "slug": "mcp-builder",
+      "title": "MCP Server Development Guide",
+      "description": "Create MCP (Model Context Protocol) servers that enable LLMs to interact with external services through well-designed tools. The quality of an MCP server is measured by how well it enables LLMs to accomplish real-world tasks.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/mcp-builder",
+      "locomo_path": "skills/library/mcp-builder"
+    },
+    {
+      "slug": "prompt-engineering-patterns",
+      "title": "Prompt Engineering Patterns",
+      "description": "Master advanced prompt engineering techniques to maximize LLM performance, reliability, and controllability.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/prompt-engineering-patterns",
+      "locomo_path": "skills/library/prompt-engineering-patterns"
+    },
+    {
+      "slug": "pdf-official",
+      "title": "PDF Processing Guide",
+      "description": "This guide covers essential PDF processing operations using Python libraries and command-line tools. For advanced features, JavaScript libraries, and detailed examples, see reference.md. If you need to fill out a PDF form, read forms.md and follow its instructions.",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/pdf-official",
+      "locomo_path": "skills/library/pdf-official"
+    },
+    {
+      "slug": "xlsx-official",
+      "title": "Requirements for Outputs",
+      "description": "Unless otherwise stated by the user or existing template",
+      "provider_agent": "community_curated",
+      "developer": "Google/Antigravity/ClaudeCode Community",
+      "origin_path": "$USERPROFILE/.gemini/antigravity-backup/skills/xlsx-official",
+      "locomo_path": "skills/library/xlsx-official"
+    }
+  ]
+}

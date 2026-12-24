@@ -1,0 +1,18 @@
+{
+  "schema_version": "1.0",
+  "last_updated": "2026-06-10",
+  "features": [
+    "Locomo Global Canvas / Generative UI",
+    "Mandeh.ID Stateless JWT SSO Gateway",
+    "QR Presence Proof geofenced verification",
+    "HakCampus Book rental & Localized LMS integration",
+    "Tapak Pandeka gamified youth reputation log",
+    "Smart-Citizen voter anonymity Privacy Wall"
+  ],
+  "sitemap": [
+    "example-portal -> /login, /register, /qr-bind",
+    "example-web-app -> /v/{slug}, /feed, /ask-local",
+    "example-service -> /dashboard, /badges, /missions",
+    "locomo-web -> /lms, /syllabus-sync"
+  ]
+}

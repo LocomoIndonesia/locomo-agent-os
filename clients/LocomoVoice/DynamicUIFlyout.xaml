@@ -1,0 +1,54 @@
+<Window x:Class="LocomoVoice.DynamicUIFlyout"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Locomo Dynamic UI" Height="500" Width="400"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        Topmost="True" ShowInTaskbar="False"
+        Loaded="Window_Loaded">
+    
+    <Window.Resources>
+        <Storyboard x:Key="SlideInAnimation">
+            <ThicknessAnimation Storyboard.TargetName="MainContainer"
+                                Storyboard.TargetProperty="Margin"
+                                From="-50,0,50,0" To="0,0,0,0" Duration="0:0:0.3"
+                                DecelerationRatio="0.9"/>
+            <DoubleAnimation Storyboard.TargetName="MainContainer"
+                             Storyboard.TargetProperty="Opacity"
+                             From="0.0" To="1.0" Duration="0:0:0.3"/>
+        </Storyboard>
+        <Storyboard x:Key="SlideOutAnimation" Completed="SlideOutAnimation_Completed">
+            <ThicknessAnimation Storyboard.TargetName="MainContainer"
+                                Storyboard.TargetProperty="Margin"
+                                From="0,0,0,0" To="-50,0,50,0" Duration="0:0:0.2"
+                                AccelerationRatio="0.9"/>
+            <DoubleAnimation Storyboard.TargetName="MainContainer"
+                             Storyboard.TargetProperty="Opacity"
+                             From="1.0" To="0.0" Duration="0:0:0.2"/>
+        </Storyboard>
+    </Window.Resources>
+
+    <Border x:Name="MainContainer" Background="#F014141E" CornerRadius="12" BorderBrush="#3344A0FF" BorderThickness="1.5" Margin="0,0,0,0" Opacity="0">
+        <Border.Effect>
+            <DropShadowEffect Color="#FF000000" BlurRadius="20" ShadowDepth="4" Opacity="0.8" />
+        </Border.Effect>
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+
+            <!-- Header -->
+            <Grid Grid.Row="0" Margin="10,10,10,5">
+                <TextBlock x:Name="FlyoutTitle" Text="Dynamic UI" FontSize="14" FontWeight="SemiBold" Foreground="#FFA0C0FF" VerticalAlignment="Center"/>
+                <Button Content="✕" Width="24" Height="24" Background="Transparent" Foreground="#FFA0C0FF" BorderThickness="0" HorizontalAlignment="Right" Click="CloseButton_Click" Cursor="Hand" />
+            </Grid>
+
+            <!-- Content Container -->
+            <ScrollViewer Grid.Row="1" Margin="10,5,10,10" VerticalScrollBarVisibility="Auto">
+                <StackPanel x:Name="ContentHost">
+                    <!-- Adaptive Cards and WebView2 will be injected here programmatically -->
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+    </Border>
+</Window>

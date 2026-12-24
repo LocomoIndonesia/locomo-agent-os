@@ -1,0 +1,18 @@
+{
+  "schema_version": "11.0",
+  "last_updated": "2026-09-18",
+  "workspace_name": "Locomo.id Federated Ecosystem",
+  "active_project": "DYNAMIC_BY_WORKSPACE",
+  "project_routing_mode": "per_workspace_isolated",
+  "known_projects": ["locomo-factory", "locomo-web", "example-web-app", "example-portal", "example-service", "example-web-v2", "locomo.agent"],
+  "business_objective": "Membangun ekosistem kedaulatan digital terfederasi di locomo.id yang mencakup gateway identitas (Mandeh.ID), portal wisata & reputasi (Mandeh.Online), platform akademik (HakCampus.id), jaringan kepemudaan (Tapak Pandeka), dan modul demokrasi warga (Smart-Citizen).",
+  "stakeholders": {
+    "users": ["warga", "wisatawan", "business_owner", "layanan_publik", "sponsor", "siswa", "guru", "pemuda", "ketua_osis", "ketua_pemuda", "wali_murid", "admin"]
+  },
+  "deployment": {
+    "strategy": "Docker-Only Deployment",
+    "infrastructure": "Laravel 13/11, Python FastAPI, PostgreSQL, pgvector, Ollama Local"
+  },
+  "core_modules": ["Locomo Agent OS", "Mandeh.ID", "Mandeh.Online", "HakCampus.id", "Tapak Pandeka", "Smart-Citizen", "PitiCoin"],
+  "hard_constraints": ["API-First design", "Docker-Only execution for all tools", "Stateless authentication via Mandeh.ID JWT tokens", "User approval required before registering or syncing new projects"]
+}

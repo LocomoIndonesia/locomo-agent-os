@@ -1,0 +1,110 @@
+{
+  "version": "11.0",
+  "total_agents": 4,
+  "last_synced": "2026-09-28T07:11:31.045442",
+  "agents": [
+    {
+      "agent_id": "codex",
+      "agent_name": "OpenAI Codex Architect & Strategic Reasoner",
+      "agent_type": "cli",
+      "category": "architect",
+      "description": "Agen penalaran arsitektur strategis dari OpenAI berbasis model GPT (GPT-4o/o1). Berjalan non-interaktif sandboxed read-only.",
+      "capabilities": [
+        "strategic_planning",
+        "architecture_design",
+        "deep_reasoning",
+        "complex_strategy",
+        "gpt_reasoning"
+      ],
+      "execution_template": "codex exec --ephemeral --sandbox read-only \"{prompt}\"",
+      "health_check_cmd": "codex --version",
+      "install_cmd": "npm install -g @openai/codex",
+      "docs_url": "https://learn.chatgpt.com/docs/non-interactive-mode",
+      "health_status": "untested",
+      "health_message": "",
+      "version": "",
+      "last_health_check": "",
+      "runtime_os": "wsl",
+      "timeout_seconds": 180,
+      "last_used_at": "2026-09-26 03:11:41.685477"
+    },
+    {
+      "agent_id": "opencode",
+      "agent_name": "OpenCode Autonomous Coding Agent",
+      "agent_type": "cli",
+      "category": "coder",
+      "description": "Agen open-source coding otonom, fokus pada pemanfaatan model gratis dari OpenCode/OpenRouter (Nemotron 3.5 Lightning Free, Muse Spark Free, Gemma Free).",
+      "capabilities": [
+        "code_generation",
+        "code_review",
+        "refactoring",
+        "syntax_analysis",
+        "free_model_execution"
+      ],
+      "execution_template": "opencode run \"{prompt}\"",
+      "health_check_cmd": "opencode --version",
+      "install_cmd": "npm install -g --allow-scripts=opencode-ai opencode-ai",
+      "docs_url": "https://opencode.ai/docs/cli/",
+      "health_status": "untested",
+      "health_message": "",
+      "version": "",
+      "last_health_check": "",
+      "runtime_os": "wsl",
+      "timeout_seconds": 180,
+      "last_used_at": "2026-09-26 03:11:41.685477"
+    },
+    {
+      "agent_id": "openclaw",
+      "agent_name": "OpenClaw Task Automation & Communication Agent",
+      "agent_type": "cli",
+      "category": "communicator",
+      "description": "Agen otomasi multi-task & komunikasi: notifikasi WhatsApp, kalender Google Calendar, pengiriman email penyelesaian kode, pelaporan hasil analisis arsitektur, dan pencatatan to-do list.",
+      "capabilities": [
+        "task_automation",
+        "whatsapp_messaging",
+        "calendar_scheduling",
+        "email_notification",
+        "architecture_reporting",
+        "activity_logging",
+        "file_automation",
+        "cross_platform_messaging"
+      ],
+      "execution_template": "openclaw agent exec \"{prompt}\"",
+      "health_check_cmd": "openclaw --version",
+      "install_cmd": "npm install -g openclaw",
+      "docs_url": "https://docs.openclaw.ai",
+      "health_status": "untested",
+      "health_message": "",
+      "version": "",
+      "last_health_check": "",
+      "runtime_os": "wsl",
+      "timeout_seconds": 180,
+      "last_used_at": "2026-09-26 03:11:41.685477"
+    },
+    {
+      "agent_id": "agy",
+      "agent_name": "Antigravity CLI Agent (Google)",
+      "agent_type": "cli",
+      "category": "orchestrator",
+      "description": "Agen Antigravity CLI resmi Google, fokus pada model Google Gemini (Gemini 3.1 Pro, Gemini 3.8 Flash), multi-step workflow, subagents, dan agentic coding.",
+      "capabilities": [
+        "agentic_coding",
+        "multi_step_workflows",
+        "subagents_orchestration",
+        "gemini_deep_reasoning",
+        "architecture_design"
+      ],
+      "execution_template": "agy -p \"{prompt}\" --output-format text",
+      "health_check_cmd": "agy --version",
+      "install_cmd": "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+      "docs_url": "https://antigravity.google/docs/cli/reference",
+      "health_status": "untested",
+      "health_message": "",
+      "version": "",
+      "last_health_check": "",
+      "runtime_os": "wsl",
+      "timeout_seconds": 180,
+      "last_used_at": "2026-09-26 03:11:41.685477"
+    }
+  ]
+}

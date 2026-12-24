@@ -1,0 +1,113 @@
+<Window x:Class="LocomoVoice.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:local="clr-namespace:LocomoVoice"
+        mc:Ignorable="d"
+        Title="Locomo Voice Assistant" 
+        Width="330" MinHeight="170" MaxHeight="450"
+        SizeToContent="Height"
+        WindowStyle="None" 
+        AllowsTransparency="True" 
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False">
+    
+    <Window.Resources>
+        <!-- Storyboard for Glowing Breathing Effect -->
+        <Storyboard x:Key="GlowAnimation" RepeatBehavior="Forever" AutoReverse="True">
+            <DoubleAnimation Storyboard.TargetName="GlowEffect" 
+                             Storyboard.TargetProperty="BlurRadius" 
+                             From="12" To="32" Duration="0:0:1.2" />
+            <DoubleAnimation Storyboard.TargetName="CoreGlow" 
+                             Storyboard.TargetProperty="Opacity" 
+                             From="0.6" To="1.0" Duration="0:0:1.2" />
+        </Storyboard>
+    </Window.Resources>
+
+    <Grid Background="Transparent" Margin="6">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="110" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Chat Head Ball Area -->
+        <Grid Grid.Row="0" x:Name="ChatHeadGrid" HorizontalAlignment="Center" VerticalAlignment="Center" Cursor="Hand" 
+              ToolTip="Klik untuk Mulai/Selesai Bicara (atau tekan Ctrl+Shift+Space)"
+              PreviewMouseLeftButtonDown="ChatHeadGrid_PreviewMouseLeftButtonDown"
+              PreviewMouseMove="ChatHeadGrid_PreviewMouseMove"
+              PreviewMouseLeftButtonUp="ChatHeadGrid_PreviewMouseLeftButtonUp">
+            
+            <!-- Outer Ring -->
+            <Ellipse x:Name="OrbRing" Width="96" Height="96" Fill="#FF121218" Stroke="#FF44A0FF" StrokeThickness="2.5">
+                <Ellipse.Effect>
+                    <DropShadowEffect x:Name="GlowEffect" Color="#FF44A0FF" BlurRadius="18" ShadowDepth="0" />
+                </Ellipse.Effect>
+            </Ellipse>
+            
+            <!-- Inner Core -->
+            <Ellipse x:Name="CoreGlow" Width="64" Height="64" Fill="#FF2060A0" Opacity="0.85">
+                <Ellipse.Effect>
+                    <BlurEffect Radius="18" />
+                </Ellipse.Effect>
+            </Ellipse>
+
+            <!-- Center Icon / Pulse Visualizer -->
+            <TextBlock x:Name="MicIcon" Text="🎙️" FontSize="26" HorizontalAlignment="Center" VerticalAlignment="Center" Opacity="0.9" IsHitTestVisible="False" />
+        </Grid>
+
+        <!-- Dynamic Subtitle Card -->
+        <Border Grid.Row="1" x:Name="StatusCard" Background="#F014141E" CornerRadius="14" BorderBrush="#3344A0FF" BorderThickness="1.2" 
+                Padding="14,10" Margin="4,4,4,6" HorizontalAlignment="Stretch">
+            <Border.Effect>
+                <DropShadowEffect Color="#FF000000" BlurRadius="14" ShadowDepth="3" Opacity="0.7" />
+            </Border.Effect>
+            <StackPanel>
+                <DockPanel LastChildFill="True" Margin="0,0,0,4">
+                    <Ellipse x:Name="StatusDot" Width="8" Height="8" Fill="#FF44A0FF" Margin="0,0,6,0" VerticalAlignment="Center" />
+                    <TextBlock x:Name="StatusLabel" Text="Siap (Klik / Ctrl+Shift+Space)" FontSize="11" FontWeight="SemiBold" Foreground="#FFA0C0FF" VerticalAlignment="Center" />
+                </DockPanel>
+                
+                <!-- Dynamic Subtitle Text (Sentence-by-sentence Typewriter) -->
+                <TextBlock x:Name="SubtitleText" 
+                           Text="Locomo Agent OS v11" 
+                           FontSize="12" 
+                           FontFamily="Segoe UI, Segoe UI Emoji"
+                           Foreground="#FFF2F2FA" 
+                           TextWrapping="Wrap" 
+                           LineHeight="18"
+                           TextAlignment="Left"
+                           Margin="2,2,2,2" />
+
+                <!-- Telemetry / Latency Metrics Label -->
+                <TextBlock x:Name="TelemetryText" 
+                           Text="" 
+                           FontSize="9.5" 
+                           FontFamily="Segoe UI Mono, Consolas, Segoe UI"
+                           Foreground="#88A0C0FF" 
+                           TextWrapping="Wrap" 
+                           Margin="2,4,2,0" 
+                           Visibility="Collapsed" />
+            </StackPanel>
+        </Border>
+
+        <!-- Context Menu (Right Click) -->
+        <Grid.ContextMenu>
+            <ContextMenu>
+                <MenuItem Header="Mulai / Berhenti Bicara" Click="MenuToggleVoice_Click" />
+                <MenuItem Header="Hentikan Audio / Interupsi" Click="MenuCancel_Click" />
+                <Separator />
+                <MenuItem x:Name="MenuAutoListen" Header="🔄 Auto-Listen (Percakapan Cerdas Berkelanjutan)" IsCheckable="True" IsChecked="True" Click="MenuAutoListen_Click" />
+                <MenuItem x:Name="MenuGreeting" Header="🔊 Sapaan Pembuka Otomatis" IsCheckable="True" IsChecked="True" Click="MenuGreeting_Click" />
+                <MenuItem x:Name="MenuVerbalFiller" Header="🗣️ Respon Verbal ('Baik, sebentar...')" IsCheckable="True" IsChecked="False" Click="MenuVerbalFiller_Click" />
+                <Separator />
+                <MenuItem Header="Hubungkan Ulang Gateway" Click="MenuReconnect_Click" />
+                <MenuItem Header="Dashboard Proyek" Click="MenuDashboard_Click" />
+                <MenuItem Header="Pengaturan" Click="MenuSettings_Click" />
+                <Separator />
+                <MenuItem Header="Keluar (Exit)" Click="MenuExit_Click" />
+            </ContextMenu>
+        </Grid.ContextMenu>
+    </Grid>
+</Window>

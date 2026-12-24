@@ -1,0 +1,25 @@
+{
+  "strategies": [
+    {
+      "id": "balanced_execution",
+      "description": "Balance speed and stability",
+      "rules": ["prioritize critical bugs", "limit refactoring during high risk", "ensure compliance with architecture-rules"]
+    },
+    {
+      "id": "speed_mode",
+      "description": "Maximize delivery speed WITHIN lane gates (Tiket 4.3: must not bypass lane mapping)",
+      "rules": ["parallelize aggressively", "never skip validation required by the active lane", "never skip security audit on CRITICAL lane"],
+      "authority": {
+        "user_explicit": "allowed on any lane, recorded",
+        "orchestrator_auto": "VIBE lane only",
+        "factory_critical": "require explicit user approval to enable",
+        "audit": "every activation recorded as {by, reason} in telemetry cycle speed_mode field"
+      }
+    },
+    {
+      "id": "lane_gating",
+      "description": "Task-value gating (Tiket 4.3): classify VIBE/FACTORY/CRITICAL at THINK start, record lane, escalate only",
+      "rules": ["classify before Phase 1", "record lane in cortex task, FPLAN header, telemetry", "CRITICAL signals always win"]
+    }
+  ]
+}

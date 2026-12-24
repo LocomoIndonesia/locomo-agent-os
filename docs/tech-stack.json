@@ -1,0 +1,24 @@
+{
+  "schema_version": "11.0",
+  "last_updated": "2026-09-18",
+  "runtime_environment": "Tiered Execution (1. Docker, 2. WSL Native, 3. Windows Host)",
+  "frameworks": {
+    "locomo-web": "Laravel 13",
+    "example-web-app": "Laravel 11",
+    "semantic-api": "Python FastAPI",
+    "frontend_canvas": "Next.js, Vercel AI SDK"
+  },
+  "architecture_pattern": "Central Cognitive Core (CCC) with Dual-Host Mirroring",
+  "databases": ["PostgreSQL (pgvector 768-dim)", "SQL Server (Windows Native)"],
+  "docker_services": ["pgvector-db", "semantic-api", "laravel.test"],
+  "ai_embedding_providers": [
+    "Gemini Cloud (gemini-embedding-001, 768-dim)",
+    "Ollama (Local fallback)",
+    "NVIDIA / OpenRouter"
+  ],
+  "build_commands": {
+    "setup": "python3 $HOME/.locomo.agent/cli/locomo.py setup",
+    "dev": "docker compose up -d",
+    "test": "locomo test"
+  }
+}

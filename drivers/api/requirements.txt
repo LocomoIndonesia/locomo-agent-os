@@ -1,0 +1,12 @@
+fastapi
+uvicorn
+psycopg2-binary
+pgvector
+langchain-community
+requests
+mcp==1.30.0
+av
+faster-whisper
+edge-tts
+wyoming
+numpy

@@ -1,0 +1,271 @@
+MCP_MANIFEST = {
+    "schema_version": "v1",
+    "name": "locomo-cognitive-gateway",
+    "description": "Locomo Agent OS Cognitive Kernel & Memory Server",
+    "version": "11.0.0",
+    "tools": [
+        {
+            "name": "semantic_ask",
+            "description": "Memanggil model AI dengan grounding context memori pgvector dan status Cortex proyek",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project_code": {"type": "string"},
+                    "prompt": {"type": "string"},
+                    "model": {"type": "string", "description": "Nama model, misal: google/gemini-3.7-flash, gemini-3.6-flash, qwen2.5:1.5b"},
+                    "provider": {"type": "string", "description": "Provider: openrouter, gemini, nvidia, ollama"}
+                },
+                "required": ["project_code", "prompt"]
+            }
+        },
+        {
+            "name": "get_cortex_state",
+            "description": "Membaca status kognitif (fase aktif, task) sebuah project",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"project_code": {"type": "string"}},
+                "required": ["project_code"]
+            }
+        },
+        {
+            "name": "append_changelog",
+            "description": "Mencatat jejak perubahan dan penyelesaian pekerjaan ke changelog project",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project_code": {"type": "string"},
+                    "message": {"type": "string"}
+                },
+                "required": ["project_code", "message"]
+            }
+        },
+        {
+            "name": "append_error_trace",
+            "description": "Merekam error dan kendala teknis ke error trace log project",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project_code": {"type": "string"},
+                    "message": {"type": "string"}
+                },
+                "required": ["project_code", "message"]
+            }
+        },
+        {
+            "name": "query_memory",
+            "description": "Melakukan pencarian semantik (vector search) terhadap memori masa lalu project",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project_code": {"type": "string"},
+                    "query": {"type": "string"},
+                    "top_k": {"type": "integer", "default": 3}
+                },
+                "required": ["project_code", "query"]
+            }
+        },
+        {
+            "name": "store_memory",
+            "description": "Menyimpan pengetahuan / wiki baru ke dalam database vector project",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project_code": {"type": "string"},
+                    "type": {"type": "string"},
+                    "content": {"type": "string"},
+                    "metadata": {"type": "object"}
+                },
+                "required": ["project_code", "type", "content"]
+            }
+        },
+        {
+            "name": "resolve_tool_command",
+            "description": "Menyelesaikan sintaks pemanggilan kanonis suatu tool untuk runtime OS tertentu (Docker, WSL, Windows)",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "tool_name": {"type": "string"},
+                    "args": {"type": "string", "default": ""},
+                    "runtime_os": {"type": "string", "default": "wsl"},
+                    "service_name": {"type": "string"}
+                },
+                "required": ["tool_name"]
+            }
+        },
+        {
+            "name": "register_tool",
+            "description": "Mendaftarkan tool baru ke dalam Smart Tool Registry secara dinamis",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "tool_name": {"type": "string"},
+                    "category": {"type": "string"},
+                    "description": {"type": "string"},
+                    "docker_cmd": {"type": "string"},
+                    "wsl_cmd": {"type": "string"},
+                    "windows_cmd": {"type": "string"}
+                },
+                "required": ["tool_name"]
+            }
+        },
+        {
+            "name": "delegate_to_worker_agent",
+            "description": "Mendelegasikan tugas penalaran/strategi arsitektural kepada Worker Agent khusus (seperti codex-architect, opencode-reviewer) sesuai kapabilitasnya",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "agent_id": {"type": "string", "description": "ID Worker Agent (misal: codex-architect)"},
+                    "prompt": {"type": "string", "description": "Instruksi/pertanyaan penalaran tingkat tinggi"},
+                    "project_code": {"type": "string", "description": "Kode proyek terkait"}
+                },
+                "required": ["agent_id", "prompt"]
+            }
+        },
+        {
+            "name": "list_worker_agents",
+            "description": "Melihat daftar Worker Agents terdaftar beserta kapabilitas (capabilities), deskripsi, dan status kesehatan terakhir",
+            "inputSchema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
+            "name": "check_worker_agents_health",
+            "description": "Menjalankan diagnostik status kesehatan seluruh Worker Agent (atau agent tertentu) untuk memastikan agen siap dipanggil",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "agent_id": {"type": "string", "description": "Opsional: ID agent spesifik (misal: agy, opencode, codex)"}
+                }
+            }
+        },
+        {
+            "name": "get_repo_map",
+            "description": "Mendapatkan ringkasan arsitektur (Repo-Map Skeleton) yang hanya berisi class, method, interface signature tanpa body kode (hemat 85-90% token, bebas noise)",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project_code": {"type": "string"},
+                    "force_refresh": {"type": "boolean", "default": False}
+                },
+                "required": ["project_code"]
+            }
+        },
+        {
+            "name": "lookup_symbol",
+            "description": "Mencari lokasi eksak nama file dan nomor baris dari sebuah class, fungsi, interface, atau konstanta dalam proyek secara deterministik",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project_code": {"type": "string"},
+                    "query": {"type": "string", "description": "Nama fungsi/class yang dicari"}
+                },
+                "required": ["project_code", "query"]
+            }
+        },
+        {
+            "name": "create_orchestration_task",
+            "description": "Membuat tugas baru dalam Task Orchestration Scheduler dengan seleksi kapabilitas dan model tiering dinamis",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project_code": {"type": "string"},
+                    "label": {"type": "string", "description": "Ringkasan instruksi task"},
+                    "complexity_score": {"type": "integer", "description": "Tingkat kerumitan task (1-10)", "default": 1},
+                    "required_capabilities": {"type": "array", "items": {"type": "string"}, "description": "Kapabilitas yang dibutuhkan (misal: code_generation, architecture_design)"},
+                    "target_agent": {"type": "string", "description": "Opsional: ID Worker Agent tertentu (misal: agy, opencode, codex, openclaw)"},
+                    "fallback_chain": {"type": "array", "items": {"type": "string"}, "description": "Daftar agent cadangan jika agent utama gagal"}
+                },
+                "required": ["project_code", "label"]
+            }
+        },
+        {
+            "name": "claim_task",
+            "description": "Worker Agent mengklaim task yang berstatus PENDING atau STALE untuk mulai dikerjakan",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "task_id": {"type": "string"},
+                    "worker_id": {"type": "string"}
+                },
+                "required": ["task_id", "worker_id"]
+            }
+        },
+        {
+            "name": "report_task_heartbeat",
+            "description": "Worker Agent mengirim heartbeat berkala saat mengeksekusi task agar tidak dianggap STALE oleh watchdog",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "task_id": {"type": "string"}
+                },
+                "required": ["task_id"]
+            }
+        },
+        {
+            "name": "complete_task",
+            "description": "Menyelesaikan status task (COMPLETED atau BLOCKED) dan mencatat ringkasan hasil ke changelog",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "task_id": {"type": "string"},
+                    "status": {"type": "string", "default": "COMPLETED"},
+                    "result_summary": {"type": "string"}
+                },
+                "required": ["task_id"]
+            }
+        },
+        {
+            "name": "list_active_tasks",
+            "description": "Melihat daftar task yang sedang aktif (PENDING, IN_PROGRESS, STALE) dalam task registry",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project_code": {"type": "string"},
+                    "status": {"type": "string"}
+                }
+            }
+        },
+        {
+            "name": "list_projects",
+            "description": "Melihat seluruh proyek yang terdaftar di Locomo Central Brain beserta path WSL dan Windows-nya",
+            "inputSchema": {
+                "type": "object",
+                "properties": {}
+            }
+        }
+    ],
+    "resources": [
+        {
+            "uri": "locomo://projects/list",
+            "name": "Registered Locomo Projects",
+            "mimeType": "application/json"
+        },
+        {
+            "uri": "locomo://docs/{project_code}/cortex",
+            "name": "Project Cortex State",
+            "mimeType": "application/json"
+        },
+        {
+            "uri": "locomo://docs/{project_code}/changelog",
+            "name": "Project Changelog",
+            "mimeType": "text/markdown"
+        },
+        {
+            "uri": "locomo://docs/{project_code}/error-traces",
+            "name": "Project Error Traces",
+            "mimeType": "text/plain"
+        },
+        {
+            "uri": "locomo://skills/roms/tools-registry",
+            "name": "Locomo Tools Registry",
+            "mimeType": "application/json"
+        },
+        {
+            "uri": "locomo://skills/roms/worker-agents",
+            "name": "Locomo Worker Agents Registry",
+            "mimeType": "application/json"
+        }
+    ]
+}
+

@@ -1,0 +1,43 @@
+{
+  "version": "10.2.0-master",
+  "name": "Locomo Agent OS — Universal AI Software Factory",
+  "description": "5-Layer Full Cognitive Architecture V2.0 with Trinity Pattern Memory, Evals & Hooks, and Model Routing.",
+  "kernel": "skills/kernel.md",
+  "os_dir": ".locomo.agent",
+  "legacy_os_dir": ".antigravity",
+  "identity": "id.json",
+  "docs": "docs",
+  "cortex": "cortex",
+  "drivers": "drivers",
+  "brain": "brain",
+  "scratch": "scratch",
+  "roms": "skills/roms",
+  "hooks": "skills/hooks",
+  "runtime": "skills/runtime",
+  "roles": [
+    "skills/roles/architect.json",
+    "skills/roles/uiux-developer.json",
+    "skills/roles/dba.json",
+    "skills/roles/integrator.json",
+    "skills/roles/coder.json",
+    "skills/roles/security-auditor.json",
+    "skills/roles/performance-auditor.json",
+    "skills/roles/reviewer.json",
+    "skills/roles/fixer.json",
+    "skills/roles/tester.json",
+    "skills/roles/synthesizer.json",
+    "skills/roles/explorer.json",
+    "skills/roles/meta-controller.json"
+  ],
+  "patterns": [
+    "skills/patterns/locomo-signature.json",
+    "skills/patterns/architecture-rules.json"
+  ],
+  "protocols": {
+    "hitl": "skills/roms/hitl-protocol.json",
+    "cognitive_contract": "skills/drivers/api-contract.json"
+  },
+  "telemetry": "skills/runtime/telemetry.json",
+  "learning_log": "skills/runtime/learning-log.jsonl",
+  "installer": "installer.json"
+}

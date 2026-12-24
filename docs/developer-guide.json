@@ -1,0 +1,27 @@
+{
+  "schema_version": "11.0",
+  "last_updated": "2026-09-18",
+  "prerequisites": ["Docker Engine", "Docker Compose v2", "WSL 2 (Ubuntu)", "Locomo Agent OS v11 Gateway"],
+  "new_feature_workflow": [
+    "Tech-Stack Aware Execution workflow (Native-First, Docker-Second)",
+    "Zero-Touch Auto-Boot via Gateway API (localhost:8000)",
+    "Create dynamic routes in Vercel AI SDK Frontend shell",
+    "Register modular routes in target Laravel/FastAPI backend"
+  ],
+  "coding_standards": {
+    "backend": "Strict Typing declare(strict_types=1), Eloquent Models with UUID primary keys",
+    "frontend": "Tailwind CSS Editorial Aesthetic with Glassmorphism & micro-interactions",
+    "agents": "No Out-of-Workspace file creation, Zero-Amnesia logging"
+  },
+  "naming_conventions": {
+    "controllers": "PascalCase",
+    "routes": "kebab-case"
+  },
+  "project_structure": {
+    "identity_provider": "example-portal",
+    "wisata_reputasi": "example-web-app",
+    "reputasi_pemuda": "example-service",
+    "learning_platform": "locomo-web",
+    "shared_documentation": "docs"
+  }
+}
