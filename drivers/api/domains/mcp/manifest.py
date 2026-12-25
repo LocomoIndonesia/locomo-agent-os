@@ -237,6 +237,136 @@ MCP_MANIFEST = {
                 "type": "object",
                 "properties": {}
             }
+        },
+        {
+            "name": "keylocker_list_refs",
+            "description": "Melihat daftar handle simbolik rahasia (0 byte plaintext) yang diizinkan di locomo.keylocker",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project_code": {"type": "string"},
+                    "keylocker_token": {"type": "string", "description": "Scoped Agent Capability Token (lkl_tok_...)"}
+                }
+            }
+        },
+        {
+            "name": "keylocker_ssh_session",
+            "description": "Meminta sesi kerja SSH berbatas waktu (Pola 1) ke cPanel/VPS melalui locomo.keylocker (memicu HITL jika prod)",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target_handle": {"type": "string"},
+                    "policy_profile": {"type": "string", "enum": ["readonly_diag", "guarded_prod", "free_dev"], "default": "guarded_prod"},
+                    "ttl_minutes": {"type": "integer", "default": 60},
+                    "reason": {"type": "string"},
+                    "project_code": {"type": "string"},
+                    "keylocker_token": {"type": "string"}
+                },
+                "required": ["target_handle"]
+            }
+        },
+        {
+            "name": "keylocker_ssh_exec",
+            "description": "Menjalankan perintah SSH via sesi aktif locomo.keylocker (Zero-Exposure + Policy Guardrail + Output Scrubber)",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "session_id": {"type": "string"},
+                    "command": {"type": "string"},
+                    "timeout_seconds": {"type": "integer", "default": 30},
+                    "project_code": {"type": "string"},
+                    "keylocker_token": {"type": "string"}
+                },
+                "required": ["session_id", "command"]
+            }
+        },
+        {
+            "name": "keylocker_request_ssh_cert",
+            "description": "Meminta sertifikat SSH Ed25519 sementara (OpenSSH CA Pola 2) khusus VPS Ubuntu",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target_handle": {"type": "string"},
+                    "principal": {"type": "string"},
+                    "ca_name": {"type": "string", "default": "locomo-vps-ca"},
+                    "ttl_seconds": {"type": "integer", "default": 3600},
+                    "project_code": {"type": "string"},
+                    "keylocker_token": {"type": "string"}
+                },
+                "required": ["target_handle", "principal"]
+            }
+        },
+        {
+            "name": "keylocker_deploy_artifact",
+            "description": "Men-deploy Sealed Artifact (Zero-Mount) ke cPanel/VPS/FTP + injeksi .env prod RAM-only via locomo.keylocker",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "artifact_id": {"type": "string"},
+                    "target_handle": {"type": "string"},
+                    "remote_target_dir": {"type": "string"},
+                    "strategy": {"type": "string", "enum": ["remote_ssh_extract", "atomic_ssh", "remote_panel_extract", "stream_direct_ftp"], "default": "remote_ssh_extract"},
+                    "inject_secret_files": {"type": "array", "items": {"type": "object"}},
+                    "post_deploy_commands": {"type": "array", "items": {"type": "string"}},
+                    "dry_run": {"type": "boolean", "default": False},
+                    "project_code": {"type": "string"},
+                    "keylocker_token": {"type": "string"}
+                },
+                "required": ["artifact_id", "target_handle", "remote_target_dir"]
+            }
+        },
+        {
+            "name": "keylocker_http_proxy",
+            "description": "Memanggil API HTTPS pihak ketiga dengan injeksi secret transport-layer anti-SSRF via locomo.keylocker",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "secret_handle": {"type": "string"},
+                    "url": {"type": "string"},
+                    "method": {"type": "string", "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"], "default": "GET"},
+                    "secret_field": {"type": "string", "default": "api_key"},
+                    "auth_scheme": {"type": "string", "enum": ["bearer", "header", "basic"], "default": "bearer"},
+                    "auth_header_name": {"type": "string", "default": "Authorization"},
+                    "headers": {"type": "object"},
+                    "json_body": {},
+                    "project_code": {"type": "string"},
+                    "keylocker_token": {"type": "string"}
+                },
+                "required": ["secret_handle", "url"]
+            }
+        },
+        {
+            "name": "keylocker_git_remote",
+            "description": "Operasi Git remote privat (ls-remote) memakai PAT di Vault tanpa ghp_ di .git/config",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "secret_handle": {"type": "string"},
+                    "repo_url": {"type": "string"},
+                    "action": {"type": "string", "default": "ls-remote"},
+                    "ref": {"type": "string"},
+                    "project_code": {"type": "string"},
+                    "keylocker_token": {"type": "string"}
+                },
+                "required": ["secret_handle", "repo_url"]
+            }
+        },
+        {
+            "name": "keylocker_manage_lease",
+            "description": "Membuat atau mencabut ephemeral tmpfs file lease (RAM-only + auto-purge TTL Reaper)",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["create", "revoke"]},
+                    "handle": {"type": "string"},
+                    "filename": {"type": "string", "default": ".env"},
+                    "ttl_seconds": {"type": "integer", "default": 120},
+                    "lease_id": {"type": "string"},
+                    "project_code": {"type": "string"},
+                    "keylocker_token": {"type": "string"}
+                },
+                "required": ["action"]
+            }
         }
     ],
     "resources": [

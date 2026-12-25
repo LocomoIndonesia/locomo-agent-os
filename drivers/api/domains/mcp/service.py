@@ -21,6 +21,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from starlette.concurrency import run_in_threadpool
 from starlette.routing import Route
 from core.config import settings
+from core.dlp import scrub_mcp_args_for_log
 
 
 def project_path(home, code):
@@ -78,8 +79,16 @@ def install_mcp(app, api):
         "claim_task": ("api_claim_task", "TaskClaimPayload"),
         "report_task_heartbeat": ("api_report_heartbeat", "TaskHeartbeatPayload"),
         "complete_task": ("api_complete_task", "TaskCompletePayload"),
+        "keylocker_list_refs": ("api_keylocker_list_refs", "KeyLockerListRefsPayload"),
+        "keylocker_ssh_session": ("api_keylocker_ssh_session", "KeyLockerSSHSessionPayload"),
+        "keylocker_ssh_exec": ("api_keylocker_ssh_exec", "KeyLockerSSHExecPayload"),
+        "keylocker_request_ssh_cert": ("api_keylocker_request_ssh_cert", "KeyLockerSSHCertPayload"),
+        "keylocker_deploy_artifact": ("api_keylocker_deploy_artifact", "KeyLockerDeployPayload"),
+        "keylocker_http_proxy": ("api_keylocker_http_proxy", "KeyLockerHttpProxyPayload"),
+        "keylocker_git_remote": ("api_keylocker_git_remote", "KeyLockerGitRemotePayload"),
+        "keylocker_manage_lease": ("api_keylocker_manage_lease", "KeyLockerManageLeasePayload"),
     }
-    read_only = {"get_cortex_state", "query_memory", "list_worker_agents", "lookup_symbol", "list_active_tasks", "list_projects"}
+    read_only = {"get_cortex_state", "query_memory", "list_worker_agents", "lookup_symbol", "list_active_tasks", "list_projects", "keylocker_list_refs"}
 
     @server.list_tools()
     async def list_tools():
@@ -148,7 +157,8 @@ def install_mcp(app, api):
             _dur_ms = int((_time.perf_counter() - _t0) * 1000)
             p_code = args.get("project_code") or "_global"
             _agent = caller_agent if caller_agent != "unknown-agent" else "mcp_agent"
-            _args_sum = json.dumps({k: str(v)[:120] for k, v in args.items() if k != "project_code"}, ensure_ascii=False)[:500]
+            _safe_args = scrub_mcp_args_for_log(args)
+            _args_sum = json.dumps(_safe_args, ensure_ascii=False)[:500]
             try:
                 from core.config import settings as _settings
                 from core.database import get_db_connection as _get_db
@@ -173,7 +183,7 @@ def install_mcp(app, api):
                 project_code=p_code,
                 event_type="TOOL_CALL",
                 action=f"MCP:{name}",
-                payload={"args": {k: str(v)[:200] for k, v in args.items() if k != "project_code"}, "duration_ms": _dur_ms, "success": _call_success},
+                payload={"args": _safe_args, "duration_ms": _dur_ms, "success": _call_success},
                 task_id=args.get("task_id"),
                 source_agent=caller_agent if caller_agent != "unknown-agent" else "mcp_agent"
             )

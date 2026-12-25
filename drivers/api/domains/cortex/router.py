@@ -15,6 +15,7 @@ from symbol_lookup import lookup_symbol_in_project
 from generate_repo_map import generate_repo_map
 from graphify_daemon import build_unified_context_bundle
 from core.config import settings
+from core.dlp import scrub_dlp_text
 from core.identity import resolve_agent_name as _resolve_agent_name
 import hashlib
 import logging
@@ -324,19 +325,20 @@ class LogPayload(BaseModel):
 @router.post("/memory/changelog")
 def append_changelog(data: LogPayload, request: Request):
     agent_name = _resolve_agent_name(request, data.agent_name)
+    safe_message = scrub_dlp_text(data.message)
     project_docs_dir = os.path.join(settings.LOCOMO_HOME, "docs", data.project_code)
     os.makedirs(project_docs_dir, exist_ok=True)
     changelog_path = os.path.join(project_docs_dir, "changelog.md")
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     with open(changelog_path, "a", encoding="utf-8") as f:
-        f.write(f"- **[{timestamp}] [{agent_name}]** {data.message}\n")
+        f.write(f"- **[{timestamp}] [{agent_name}]** {safe_message}\n")
 
     conn = get_db_connection(register=False)
     try:
         cur = conn.cursor()
         cur.execute(
             "INSERT INTO changelog (project_code, agent_name, message) VALUES (%s, %s, %s);",
-            (data.project_code, agent_name, data.message),
+            (data.project_code, agent_name, safe_message),
         )
         conn.commit()
         cur.close()
@@ -390,19 +392,20 @@ def get_error_traces(project_code: str, limit: int = 50):
 @router.post("/memory/error")
 def append_error(data: LogPayload, request: Request):
     agent_name = _resolve_agent_name(request, data.agent_name)
+    safe_message = scrub_dlp_text(data.message)
     project_docs_dir = os.path.join(settings.LOCOMO_HOME, "docs", data.project_code)
     os.makedirs(project_docs_dir, exist_ok=True)
     error_path = os.path.join(project_docs_dir, "error-traces.log")
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     with open(error_path, "a", encoding="utf-8") as f:
-        f.write(f"[{timestamp}] [{agent_name}] ERROR: {data.message}\n")
+        f.write(f"[{timestamp}] [{agent_name}] ERROR: {safe_message}\n")
 
     conn = get_db_connection(register=False)
     try:
         cur = conn.cursor()
         cur.execute(
             "INSERT INTO error_traces (project_code, agent_name, message) VALUES (%s, %s, %s);",
-            (data.project_code, agent_name, data.message),
+            (data.project_code, agent_name, safe_message),
         )
         conn.commit()
         cur.close()
@@ -478,6 +481,7 @@ class MemoryStore(BaseModel):
 @router.post("/memory/store")
 def store_memory(data: MemoryStore, request: Request):
     agent_name = _resolve_agent_name(request, data.agent_name)
+    data.content = scrub_dlp_text(data.content or "")
     meta = data.metadata.copy() if data.metadata else {}
     meta["agent_name"] = agent_name
     meta["stored_at"] = datetime.now().isoformat()

@@ -50,6 +50,7 @@ from capabilities_router import capabilities_router
 from domains.productivity.router import router as productivity_router
 from domains.integrations.router import router as integrations_router
 from domains.events.router import router as events_router
+from domains.keylocker.router import router as keylocker_router
 
 # Conditional import for bootstrap router (DEV only)
 if os.getenv("LOCOMO_ENV") != "production":
@@ -78,6 +79,7 @@ app.include_router(mcp_router, tags=["Tools & MCP"])
 app.include_router(productivity_router)
 app.include_router(integrations_router)
 app.include_router(events_router)
+app.include_router(keylocker_router)
 
 # Conditional registration for bootstrap router (DEV only)
 if os.getenv("LOCOMO_ENV") != "production":

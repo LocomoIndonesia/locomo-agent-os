@@ -26,6 +26,17 @@ from domains.agents.router import (
 from domains.models_engine.models import SemanticAskPayload, SemanticSearchPayload
 from domains.models_engine.router import api_semantic_ask, api_list_models, api_test_models, api_semantic_search
 
+from domains.keylocker.models import (
+    KeyLockerListRefsPayload, KeyLockerSSHSessionPayload, KeyLockerSSHExecPayload,
+    KeyLockerSSHCertPayload, KeyLockerDeployPayload, KeyLockerHttpProxyPayload,
+    KeyLockerGitRemotePayload, KeyLockerManageLeasePayload,
+)
+from domains.keylocker.router import (
+    api_keylocker_list_refs, api_keylocker_ssh_session, api_keylocker_ssh_exec,
+    api_keylocker_request_ssh_cert, api_keylocker_deploy_artifact, api_keylocker_http_proxy,
+    api_keylocker_git_remote, api_keylocker_manage_lease,
+)
+
 def build_mcp_api_registry():
     """
     Menyusun dictionary terpadu yang memetakan fungsi-fungsi domain
@@ -63,6 +74,15 @@ def build_mcp_api_registry():
         "api_test_models": api_test_models,
         "api_semantic_search": api_semantic_search,
 
+        "api_keylocker_list_refs": api_keylocker_list_refs,
+        "api_keylocker_ssh_session": api_keylocker_ssh_session,
+        "api_keylocker_ssh_exec": api_keylocker_ssh_exec,
+        "api_keylocker_request_ssh_cert": api_keylocker_request_ssh_cert,
+        "api_keylocker_deploy_artifact": api_keylocker_deploy_artifact,
+        "api_keylocker_http_proxy": api_keylocker_http_proxy,
+        "api_keylocker_git_remote": api_keylocker_git_remote,
+        "api_keylocker_manage_lease": api_keylocker_manage_lease,
+
         # Payloads / Models
         "LogPayload": LogPayload,
         "MemoryQuery": MemoryQuery,
@@ -82,4 +102,13 @@ def build_mcp_api_registry():
 
         "SemanticAskPayload": SemanticAskPayload,
         "SemanticSearchPayload": SemanticSearchPayload,
+
+        "KeyLockerListRefsPayload": KeyLockerListRefsPayload,
+        "KeyLockerSSHSessionPayload": KeyLockerSSHSessionPayload,
+        "KeyLockerSSHExecPayload": KeyLockerSSHExecPayload,
+        "KeyLockerSSHCertPayload": KeyLockerSSHCertPayload,
+        "KeyLockerDeployPayload": KeyLockerDeployPayload,
+        "KeyLockerHttpProxyPayload": KeyLockerHttpProxyPayload,
+        "KeyLockerGitRemotePayload": KeyLockerGitRemotePayload,
+        "KeyLockerManageLeasePayload": KeyLockerManageLeasePayload,
     }

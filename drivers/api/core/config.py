@@ -24,6 +24,7 @@ class Settings:
         "http://localhost:8000" if os.getenv("LOCOMO_ENV") == "production" else "http://localhost:8100"
     )
     GATEWAY_INTERNAL_URL: str = os.getenv("GATEWAY_INTERNAL_URL", "http://127.0.0.1:8000")
+    KEYLOCKER_URL: str = os.getenv("KEYLOCKER_URL", "http://locomo-keylocker:8250")
     GATEWAY_WS_URL: str = os.getenv(
         "GATEWAY_WS_URL",
         GATEWAY_URL.replace("https://", "wss://").replace("http://", "ws://")
