@@ -1,7 +1,7 @@
 """Fail-Safe DLP Secret Scrubber for Locomo Agent OS (AD-017).
 
 Prevents accidental persistence of plaintext credentials, API keys, PEM keys,
-or KeyLocker capability tokens into changelog.md, error-traces.log,
+or scoped capability tokens into changelog.md, error-traces.log,
 cognitive_memories, or MCP tool_usage_log.
 """
 
@@ -28,7 +28,6 @@ SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
 
 SENSITIVE_ARG_KEYS = frozenset(
     {
-        "keylocker_token",
         "token",
         "password",
         "passphrase",

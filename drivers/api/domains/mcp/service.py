@@ -79,16 +79,8 @@ def install_mcp(app, api):
         "claim_task": ("api_claim_task", "TaskClaimPayload"),
         "report_task_heartbeat": ("api_report_heartbeat", "TaskHeartbeatPayload"),
         "complete_task": ("api_complete_task", "TaskCompletePayload"),
-        "keylocker_list_refs": ("api_keylocker_list_refs", "KeyLockerListRefsPayload"),
-        "keylocker_ssh_session": ("api_keylocker_ssh_session", "KeyLockerSSHSessionPayload"),
-        "keylocker_ssh_exec": ("api_keylocker_ssh_exec", "KeyLockerSSHExecPayload"),
-        "keylocker_request_ssh_cert": ("api_keylocker_request_ssh_cert", "KeyLockerSSHCertPayload"),
-        "keylocker_deploy_artifact": ("api_keylocker_deploy_artifact", "KeyLockerDeployPayload"),
-        "keylocker_http_proxy": ("api_keylocker_http_proxy", "KeyLockerHttpProxyPayload"),
-        "keylocker_git_remote": ("api_keylocker_git_remote", "KeyLockerGitRemotePayload"),
-        "keylocker_manage_lease": ("api_keylocker_manage_lease", "KeyLockerManageLeasePayload"),
     }
-    read_only = {"get_cortex_state", "query_memory", "list_worker_agents", "lookup_symbol", "list_active_tasks", "list_projects", "keylocker_list_refs"}
+    read_only = {"get_cortex_state", "query_memory", "list_worker_agents", "lookup_symbol", "list_active_tasks", "list_projects"}
 
     @server.list_tools()
     async def list_tools():
