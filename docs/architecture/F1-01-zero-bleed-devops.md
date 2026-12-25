@@ -5,6 +5,8 @@
 > **Status:** ✅ VERIFIED & AUDITED
 > **Ketergantungan:** Fondasi untuk seluruh fase berikutnya (Fase 2 s/d Fase 5).
 > **Keputusan Final:** Lihat `00-INDEX.md` section "Keputusan Arsitektur"
+>
+> **Update `AD-015` (2026-12-25):** Model embedding lokal pada `locomo-ollama-local` telah ditingkatkan ke **`qwen3-embedding:0.6b` (`VECTOR(1024)`, kolom `embedding_v2`)**. Referensi `qwen2.5:1.5b 1536-dim` di bawah ini adalah kondisi baseline awal v12.
 
 ---
 

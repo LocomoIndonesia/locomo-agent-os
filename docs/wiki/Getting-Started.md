@@ -15,8 +15,9 @@
    ```
 2. Isi variabel wajib di `drivers/.env`:
    - `POSTGRES_PASSWORD=<password_lokal_anda>` (wajib — Compose menolak hardcoded password)
-   - `EMBEDDING_MODEL=qwen2.5:1.5b`
-   - `EMBEDDING_DIM=1536`
+   - `EMBEDDING_MODEL=qwen3-embedding:0.6b`
+   - `EMBEDDING_DIM=1024`
+   - `EMBEDDING_COLUMN=embedding_v2`
    - `OLLAMA_URL=http://ollama-local:11434`
    - `GEMINI_API_KEY=` *(opsional — biarkan kosong untuk mode 100% lokal)*
    - **Jangan pernah meng-commit `drivers/.env`.**

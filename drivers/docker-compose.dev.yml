@@ -16,8 +16,8 @@ environment:
       - LOCOMO_ENV=development
       - DATABASE_URL=postgresql://${POSTGRES_USER:-locomo}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@locomo-pgvector-db:5432/${POSTGRES_DB_DEV:-locomo_memory_dev}
       - OLLAMA_URL=http://locomo-ollama-local:11434
-      - EMBEDDING_MODEL=qwen2.5:1.5b
-      - EMBEDDING_DIM=1536
+      - EMBEDDING_MODEL=qwen3-embedding:0.6b
+      - EMBEDDING_DIM=1024
       - LOCOMO_HOME=/root/.locomo.agent
       - LOCOMO_INSIDE_GATEWAY=1
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}

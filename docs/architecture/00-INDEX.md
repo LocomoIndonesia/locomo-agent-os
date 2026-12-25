@@ -4,6 +4,9 @@
 > **Root Discussion Date:** 2026-09-25/26  
 > **Orchestrator:** Ronald Poetra (Zaid)  
 > **Status Keseluruhan:** SELURUH DOKUMEN ARSITEKTUR v12 (FASE 1 - 5) LENGKAP & SELESAI (100%) — Tahap Implementasi Backend Aktif
+>
+> [!IMPORTANT]
+> **Update `AD-015` (2026-12-25):** Model embedding kanonis kini **`qwen3-embedding:0.6b` (`VECTOR(1024)` native, kolom `embedding_v2`)** — menggantikan `AD-001` (`qwen2.5:1.5b`) dan `AD-002` (`VECTOR(1536)`), yang dipertahankan sebagai *legacy rollback safety net*. Lihat [Wiki Architecture](../wiki/Architecture.md).
 
 Dokumen ini adalah **indeks permanen** seluruh rancangan v12. Jangan dihapus. Update status setiap fase berubah.
 

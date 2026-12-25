@@ -164,35 +164,42 @@ def async_compact_task_events(project_code: str, task_id: Optional[str] = None, 
     except Exception:
         pass
 
-    # 2. Embed via Ollama jika model tersedia
+    # 2. Embed via Ollama /api/embed (AD-015: qwen3-embedding:0.6b, 1024-dim)
     try:
+        import hashlib
         ollama_url = settings.OLLAMA_URL
         emb_model = settings.EMBEDDING_MODEL
         res = requests.post(
-            f"{ollama_url}/api/embeddings",
-            json={"model": emb_model, "prompt": episodic_content[:1500]},
-            timeout=30
+            f"{ollama_url}/api/embed",
+            json={"model": emb_model, "input": episodic_content[:1500]},
+            timeout=60
         )
         if res.status_code == 200:
-            embedding = res.json().get("embedding")
+            embs = res.json().get("embeddings") or []
+            embedding = embs[0] if embs else None
             if embedding and len(embedding) == settings.EMBEDDING_DIM:
+                norm = " ".join(episodic_content.split())
+                chash = hashlib.sha256(norm.encode("utf-8")).hexdigest()
                 conn = get_db_connection(register=False)
                 cur = conn.cursor()
                 cur.execute("""
                     INSERT INTO cognitive_memories
-                        (project_code, memory_type, content, metadata, embedding)
-                    VALUES (%s, %s, %s, %s, %s)
+                        (project_code, memory_type, content, metadata, embedding_v2, embedding_v2_model, embedding_version, content_hash)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
                 """, (
                     project_code,
                     "episodic",
                     episodic_content,
                     Json({"task_id": task_id, "event_count": len(events), "compacted_at": datetime.now().isoformat()}),
-                    embedding
+                    embedding,
+                    emb_model,
+                    2,
+                    chash
                 ))
                 conn.commit()
                 cur.close()
                 conn.close()
-                return {"status": "success", "compacted_events": len(events), "stored_in_pgvector": True}
+                return {"status": "success", "compacted_events": len(events), "stored_in_pgvector": True, "embedding_model": emb_model}
     except Exception as e:
         print(f"[Compaction Warning] Gagal embedding episodic memory: {e}")
 

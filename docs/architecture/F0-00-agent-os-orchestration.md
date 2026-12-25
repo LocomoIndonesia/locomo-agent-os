@@ -5,6 +5,9 @@
 > **Status:** LIVING DOCUMENT
 > **Cakupan:** Fondasi F1 → F6, seluruh domain gateway, dan seluruh keputusan arsitektur (AD-001 s/d AD-014)
 > **Sumber:** `.docs/v12/` (F1-01 → F6-01, API_MAP, MASTER-DISCUSSION, INDEX) + source code `locomo.agent-project/drivers/api/`
+>
+> [!IMPORTANT]
+> **Update `AD-015` (2026-12-25):** Spesifikasi embedding di dokumen baseline v12 ini (`qwen2.5:1.5b`, `VECTOR(1536)`) telah diperbarui ke **`qwen3-embedding:0.6b` (`VECTOR(1024)`, kolom `embedding_v2` HNSW)**. Kolom legacy `1536-dim` dipertahankan selama transisi Blue-Green. Lihat [Wiki Architecture](../wiki/Architecture.md).
 
 ---
 

@@ -14,7 +14,7 @@ feat/*  ──►  dev (sandbox DEV :8100)  ──►  verifikasi  ──►  ma
 
 ## Guardrails Wajib
 
-1. **Jangan mengubah spesifikasi vektor** (`qwen2.5:1.5b`, `VECTOR(1536)`, HNSW `vector_cosine_ops`) tanpa persetujuan arsitek.
+1. **Jangan mengubah spesifikasi vektor** (`AD-015`: `qwen3-embedding:0.6b`, `VECTOR(1024)`, HNSW `vector_cosine_ops`) tanpa persetujuan arsitek & bukti benchmark.
 2. **Zero Pseudo-Hashing**: Jangan mengembalikan mock/hash jika Ollama atau provider lokal gagal — error wajib dilempar secara eksplisit.
 3. **Safe SQL Migrations**: Gunakan hanya operasi aditif (`CREATE TABLE`, `ADD COLUMN`, `ADD INDEX`). Hindari `DROP`/`TRUNCATE` tanpa rencana migrasi & backup eksplisit.
 4. **Zero-Bleed & Zero-Secrets**:

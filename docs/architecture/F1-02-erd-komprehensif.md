@@ -4,6 +4,8 @@
 > **Fase:** 1 - Fondasi OS
 > **Status:** DRAFT
 > **Prasyarat:** Keputusan AD-001 sd AD-009 sudah final (lihat 00-INDEX.md)
+>
+> **Update `AD-015` (2026-12-25):** Kolom aktif kini `embedding_v2 VECTOR(1024)` + `embedding_v2_model` (`qwen3-embedding:0.6b`, HNSW `vector_cosine_ops`). Kolom `embedding VECTOR(1536)` pada ERD baseline di bawah dipertahankan sebagai *legacy rollback safety net* selama transisi Blue-Green.
 
 ---
 

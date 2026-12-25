@@ -62,7 +62,7 @@ def api_search_skills(
     threshold: float = Query(0.3, description="Batas minimum cosine similarity")
 ):
     """
-    Pencarian semantik berbasis Vektor HNSW (1536-dimensi via Ollama qwen2.5:1.5b).
+    Pencarian semantik berbasis Vektor HNSW (AD-015: 1024-dimensi via Ollama qwen3-embedding:0.6b).
     Mengembalikan daftar skill paling relevan untuk diinjeksikan secara selektif (Progressive Disclosure).
     """
     emb = fetch_embedding_from_ollama(q)
@@ -87,17 +87,18 @@ def api_search_skills(
                 ws.version,
                 ws.success_count,
                 ws.failure_count,
-                1 - (wse.embedding <=> %s::vector) AS similarity
+                1 - (wse.embedding_v2 <=> %s::vector) AS similarity
             FROM wiki_skills ws
             JOIN wiki_skill_embeddings wse ON ws.id = wse.skill_id
-            WHERE 1=1 {category_filter}
-            ORDER BY similarity DESC
+            WHERE wse.embedding_v2 IS NOT NULL {category_filter}
+            ORDER BY wse.embedding_v2 <=> %s::vector
             LIMIT %s;
         """
 
         params = [emb]
         if category:
             params.append(category)
+        params.append(emb)
         params.append(limit)
 
         cur.execute(query_sql, tuple(params))

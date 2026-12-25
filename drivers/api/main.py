@@ -7,7 +7,7 @@ Domain-Driven / Feature-Based Architecture:
   - dependencies/     : FastAPI Dependency Injection (db_deps.py)
   - utils/            : Smart Environment (path_resolver.py), filter ignore rules
   - domains/cortex/   : Memory (pgvector), Context Bundle, Repo-Map, State Management
-  - domains/skills/   : WikiSkills Semantic Engine & Ingestion (1536-dim pgvector)
+  - domains/skills/   : WikiSkills Semantic Engine & Ingestion (1024-dim pgvector, AD-015)
   - domains/agents/   : Worker Agents Registry, Task Bus, File Lock Registry
   - domains/models/   : Multi-Provider LLM Hub (Ollama, Gemini, OpenRouter, NVIDIA)
   - domains/mcp/      : Dynamic Tool Registry & Streamable HTTP MCP Host Server
@@ -141,7 +141,8 @@ async def startup_event():
         except Exception:
             pass
 
-    # Verifikasi dimensi embedding kanonis
+    # Verifikasi dimensi embedding kanonis (AD-015: embedding_v2 VECTOR(1024))
+    emb_col = settings.EMBEDDING_COLUMN
     cur.execute("""
         SELECT a.atttypmod
         FROM pg_attribute a
@@ -150,11 +151,11 @@ async def startup_event():
         WHERE n.nspname = 'public'
           AND c.relname = 'cognitive_memories'
           AND c.relkind = 'r'
-          AND a.attname = 'embedding';
-    """)
+          AND a.attname = %s;
+    """, (emb_col,))
     row = cur.fetchone()
     if row and row[0] > 0 and row[0] != settings.EMBEDDING_DIM:
-        raise RuntimeError(f"Kolom embedding berdimensi {row[0]}, standar {settings.EMBEDDING_DIM}. Migrasi diperlukan.")
+        raise RuntimeError(f"Kolom {emb_col} berdimensi {row[0]}, standar {settings.EMBEDDING_DIM}. Migrasi diperlukan.")
 
     conn.commit()
     cur.close()

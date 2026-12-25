@@ -15,7 +15,7 @@ Model AI bersifat *interchangeable* — **Harness dan Context Layer adalah aset 
 
 - **Agent-Agnostic:** `Antigravity`, `Codex`, `OpenCode`, dan `OpenClaw` semuanya adalah *klien* platform, bukan pemiliknya.
 - **Zero-Bleed Multi-Tenant:** Banyak proyek dikelola paralel tanpa konteks saling bocor (`context_boundary` per proyek).
-- **Local-First Semantic Memory:** Embedding 100% lokal via Ollama (`qwen2.5:1.5b`, `VECTOR(1536)`) di PostgreSQL 15 + `pgvector` HNSW — **zero pseudo-hashing**.
+- **Local-First Semantic Memory:** Embedding 100% lokal via Ollama (`qwen3-embedding:0.6b`, `VECTOR(1024)` native — `AD-015`) di PostgreSQL 15 + `pgvector` HNSW — **zero pseudo-hashing**.
 - **Dev-First Pipeline:** Isolasi penuh antara sandbox `DEV` (`:8100`, DB `locomo_memory_dev`) dan runtime stabil `LIVE` (`:8000`, DB `locomo_memory`).
 - **Zero-Amnesia Continuity:** Setiap fase kognitif, progres, keputusan arsitektur, dan error tercatat terstruktur melalui Gateway API & MCP.
 - **Open Ecosystem (*Dual-Mode Access*):** Terintegrasi opsional dengan pustaka global **`locomo.id/mcp`** — siapa pun dapat mengakses `locomo.id/mcp` secara langsung (*Mode A*) tanpa wajib menginstall `locomo.agent` OS, sementara `locomo.agent` OS memberi peningkatan *offline-first*, privasi lokal, dan *verification receipts* (*Mode B*).
@@ -44,8 +44,8 @@ Model AI bersifat *interchangeable* — **Harness dan Context Layer adalah aset 
               ▼                                         ▼
   ┌───────────────────────┐                 ┌───────────────────────┐
   │ PostgreSQL 15         │                 │ Ollama Local (:11434) │
-  │ + pgvector HNSW       │                 │ qwen2.5:1.5b          │
-  │ VECTOR(1536)          │                 │ 100% lokal (zero-API) │
+  │ + pgvector HNSW       │                 │ qwen3-embedding:0.6b  │
+  │ VECTOR(1024) (AD-015) │                 │ 100% lokal (zero-API) │
   └───────────────────────┘                 └───────────────────────┘
 ```
 
@@ -69,13 +69,13 @@ Model AI bersifat *interchangeable* — **Harness dan Context Layer adalah aset 
 
 ---
 
-## Konstanta Arsitektur v12 (`AD-001`–`AD-014`)
+## Konstanta Arsitektur v12.5 (`AD-001`–`AD-015`)
 
 | Komponen | Spesifikasi |
 |---|---|
 | Embedding Provider | Ollama lokal (`http://localhost:11434` / `http://ollama-local:11434`) |
-| Canonical Model | `qwen2.5:1.5b` |
-| Vector Dimension | Tepat `1536` (`VECTOR(1536)`, HNSW `vector_cosine_ops`) |
+| Canonical Embedding Model (`AD-015`) | **`qwen3-embedding:0.6b`** (dedicated embedding, ~639 MB — menggantikan `qwen2.5:1.5b` LLM generatif) |
+| Vector Dimension (`AD-015`) | Tepat **`1024`** (`embedding_v2 VECTOR(1024)`, HNSW `vector_cosine_ops`; kolom legacy `1536` dipertahankan selama transisi Blue-Green) |
 | DEV Gateway | Port `8100` / `8101` — DB `locomo_memory_dev` (termasuk endpoint bootstrap) |
 | LIVE Gateway | Port `8000` / `8001` — DB `locomo_memory` (bootstrap endpoints dikecualikan) |
 | Audio / Wake Word | `"Hey, Locomo"` (ONNX lokal), Two-State (`Standby ⇄ Active Live-Stream`) |
@@ -95,7 +95,7 @@ cd locomo-agent-os
 # 2. Salin template environment & isi POSTGRES_PASSWORD lokal Anda (jangan commit .env)
 cp drivers/.env.example drivers/.env
 
-# 3. Pastikan layanan pgvector & Ollama (qwen2.5:1.5b) berjalan
+# 3. Pastikan layanan pgvector & Ollama (qwen3-embedding:0.6b) berjalan
 # 4. Cek kesehatan Gateway DEV / LIVE
 curl http://localhost:8100/health
 curl http://localhost:8000/health
@@ -107,7 +107,7 @@ curl http://localhost:8000/health
 
 ### Wiki (`docs/wiki/`)
 - [Wiki Home](docs/wiki/Home.md) — Indeks utama seluruh dokumentasi
-- [Architecture](docs/wiki/Architecture.md) — 9 domain Gateway, aliran data, *Zero-Bleed*, & `AD-001`–`AD-014`
+- [Architecture](docs/wiki/Architecture.md) — 9 domain Gateway, aliran data, *Zero-Bleed*, & `AD-001`–`AD-015`
 - [Ecosystem Integration](docs/wiki/Ecosystem-Integration.md) — *Dual-Mode Access*: `locomo.id/mcp` (Mode A terbuka) ↔ `locomo.agent` OS (Mode B opsional)
 - [Research Index](docs/wiki/Research-Index.md) — Ringkasan & peta seluruh 6 riset fundamental
 - [Getting Started](docs/wiki/Getting-Started.md) — Setup lokal, `.env`, dan alur branch `dev → main`

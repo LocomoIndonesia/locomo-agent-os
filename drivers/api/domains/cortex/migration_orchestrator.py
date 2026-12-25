@@ -517,9 +517,9 @@ Setiap kali menyelesaikan task atau menemukan error krusial, laporkan ke Gateway
 ## 5. Architectural Guardrails: Semantic Vector & Local Model Spec (FATAL CONSTANT)
 DILARANG KERAS merubah spesifikasi ini tanpa persetujuan eksplisit Architect/User:
 - **Local Embedding Provider:** Ollama (`http://localhost:11434` / `http://ollama-local:11434`)
-- **Canonical Model:** `qwen2.5:1.5b` (100% lokal, zero-cloud API)
-- **Vector Dimension:** Tepat `1536` dimensi
-- **Database Column:** `cognitive_memories.embedding VECTOR(1536)` dengan index HNSW `vector_cosine_ops`
+- **Canonical Model (`AD-015`):** `qwen3-embedding:0.6b` (100% lokal, zero-cloud API)
+- **Vector Dimension (`AD-015`):** Tepat `1024` dimensi
+- **Database Column:** `cognitive_memories.embedding_v2 VECTOR(1024)` dengan index HNSW `vector_cosine_ops` (legacy `embedding VECTOR(1536)` dipertahankan selama transisi Blue-Green)
 - **Zero Pseudo-Hashing:** Dilarang mengembalikan hash SHA-256 atau random mock jika model gagal; error wajib di-raise secara eksplisit agar kegagalan terdeteksi.
 """
     

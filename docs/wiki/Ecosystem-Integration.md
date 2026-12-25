@@ -32,7 +32,7 @@ Ekosistem Locomo memisahkan **pustaka pengetahuan global terbuka** (`locomo.id/m
 
 ## Sinkronisasi Bebas Konflik Embedding
 
-Sinkronisasi cloud ↔ lokal **selalu berupa artefak teks/Markdown & JSON terstruktur** (bukan vektor float mentah). `locomo.agent` lokal meng-embed ulang secara mandiri dengan Ollama `qwen2.5:1.5b` (`VECTOR(1536)`) agar tetap 100% patuh pada `AD-001` dan `AD-002`.
+Sinkronisasi cloud ↔ lokal **selalu berupa artefak teks/Markdown & JSON terstruktur** (bukan vektor float mentah). `locomo.agent` lokal meng-embed ulang secara mandiri dengan Ollama **`qwen3-embedding:0.6b` (`VECTOR(1024)`, `AD-015`)**.
 
 ---
 

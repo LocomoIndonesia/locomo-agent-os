@@ -217,18 +217,13 @@ def is_model_loaded(model_name: str) -> bool:
 
 
 def ensure_embedding_model_loaded():
-    """
-    On-Demand Loader:
-    Memeriksa status aktif model di RAM. Jika sedang tidak aktif (unloaded),
-    jalankan inisiasi pemuatan ke RAM dengan timeout yang aman (60s).
-    Setelah selesai, model mengikuti siklus unload alami bawaan Ollama (5 menit idle).
-    """
+    """On-Demand Loader untuk model embedding aktif (AD-015: qwen3-embedding:0.6b)."""
     if not is_model_loaded(settings.EMBEDDING_MODEL):
         print(f"[Ollama On-Demand] Model '{settings.EMBEDDING_MODEL}' tidak aktif di RAM. Memuat ke memori...")
         try:
             res = requests.post(
-                f"{settings.OLLAMA_URL}/api/embeddings",
-                json={"model": settings.EMBEDDING_MODEL, "prompt": "init"},
+                f"{settings.OLLAMA_URL}/api/embed",
+                json={"model": settings.EMBEDDING_MODEL, "input": "init"},
                 timeout=60
             )
             if res.status_code == 200:
@@ -237,32 +232,49 @@ def ensure_embedding_model_loaded():
             print(f"[Ollama On-Demand Warning] Gagal pre-load model: {e}")
 
 
-def generate_embedding(text: str) -> List[float]:
+def generate_embedding(text: str, model: Optional[str] = None, expected_dim: Optional[int] = None) -> List[float]:
     """
-    Menghasilkan embedding 1536-dimensi murni menggunakan model Ollama lokal (qwen2.5:1.5b).
-    Memeriksa status aktif model di RAM sebelum eksekusi.
+    Menghasilkan embedding murni menggunakan model Ollama lokal (AD-015: qwen3-embedding:0.6b, 1024-dim).
+    Menggunakan endpoint /api/embed (fallback ke /api/embeddings hanya untuk model legacy).
+    Zero pseudo-hashing: kegagalan model wajib me-raise HTTP 503.
     """
-    ensure_embedding_model_loaded()
+    target_model = model or settings.EMBEDDING_MODEL
+    target_dim = expected_dim or settings.EMBEDDING_DIM
+    if target_model == settings.EMBEDDING_MODEL:
+        ensure_embedding_model_loaded()
     try:
         res = requests.post(
-            f"{settings.OLLAMA_URL}/api/embeddings",
-            json={"model": settings.EMBEDDING_MODEL, "prompt": text},
+            f"{settings.OLLAMA_URL}/api/embed",
+            json={"model": target_model, "input": text},
             timeout=60
         )
+        emb = None
         if res.status_code == 200:
-            emb = res.json().get("embedding")
-            if emb and len(emb) == settings.EMBEDDING_DIM:
-                return emb
+            embs = res.json().get("embeddings") or []
+            emb = embs[0] if embs else None
+        elif res.status_code == 404:
+            # Fallback endpoint hanya untuk model/Ollama lama
+            res_old = requests.post(
+                f"{settings.OLLAMA_URL}/api/embeddings",
+                json={"model": target_model, "prompt": text},
+                timeout=60
+            )
+            if res_old.status_code == 200:
+                emb = res_old.json().get("embedding")
             else:
-                got = len(emb) if emb else 0
-                raise RuntimeError(f"Model {settings.EMBEDDING_MODEL} mengembalikan dimensi {got}, diharapkan {settings.EMBEDDING_DIM}.")
+                raise RuntimeError(f"Ollama embedding error HTTP {res_old.status_code}: {res_old.text}")
         else:
-            raise RuntimeError(f"Ollama embedding error HTTP {res.status_code}: {res.text}")
+            raise RuntimeError(f"Ollama embed error HTTP {res.status_code}: {res.text}")
+
+        if emb and len(emb) == target_dim:
+            return emb
+        got = len(emb) if emb else 0
+        raise RuntimeError(f"Model {target_model} mengembalikan dimensi {got}, diharapkan {target_dim}.")
     except Exception as e:
-        print(f"[FATAL EMBEDDING ERROR] Gagal menghasilkan embedding lokal dari {settings.EMBEDDING_MODEL}: {e}")
+        print(f"[FATAL EMBEDDING ERROR] Gagal menghasilkan embedding lokal dari {target_model}: {e}")
         raise HTTPException(
             status_code=503,
-            detail=f"Layanan embedding lokal ({settings.EMBEDDING_MODEL}) tidak tersedia atau gagal: {str(e)}"
+            detail=f"Layanan embedding lokal ({target_model}) tidak tersedia atau gagal: {str(e)}"
         )
 
 
@@ -489,20 +501,20 @@ def store_memory(data: MemoryStore, request: Request):
 
     try:
         cur.execute(
-            "INSERT INTO cognitive_memories (project_code, memory_type, content, metadata, embedding, embedding_model, embedding_version, content_hash) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
-            (data.project_code, data.type, data.content, Json(meta), embedding, settings.EMBEDDING_MODEL, 1, content_hash)
+            "INSERT INTO cognitive_memories (project_code, memory_type, content, metadata, embedding_v2, embedding_v2_model, embedding_version, content_hash) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+            (data.project_code, data.type, data.content, Json(meta), embedding, settings.EMBEDDING_MODEL, 2, content_hash)
         )
     except Exception:
         conn.rollback()
         cur.execute(
-            "INSERT INTO cognitive_memories (project_code, memory_type, content, metadata, embedding) VALUES (%s, %s, %s, %s, %s)",
+            "INSERT INTO cognitive_memories (project_code, memory_type, content, metadata, embedding_v2) VALUES (%s, %s, %s, %s, %s)",
             (data.project_code, data.type, data.content, Json(meta), embedding)
         )
     conn.commit()
     cur.close()
     _record_project_agent(conn, data.project_code, agent_name)
     conn.close()
-    return {"status": "stored", "agent": agent_name, "content_hash": content_hash}
+    return {"status": "stored", "agent": agent_name, "content_hash": content_hash, "embedding_model": settings.EMBEDDING_MODEL, "dim": settings.EMBEDDING_DIM}
 
 
 class MemoryQuery(BaseModel):
@@ -520,17 +532,54 @@ def query_memory(data: MemoryQuery, request: Request):
 
     conn = get_db_connection()
     cur = conn.cursor()
+    mode = f"v2_{settings.EMBEDDING_MODEL}_{settings.EMBEDDING_DIM}"
+
+    try:
+        cur.execute("SELECT 1 FROM cognitive_memories LIMIT 1;")
+        cur.execute("SET LOCAL hnsw.iterative_scan = relaxed_order;")
+    except Exception:
+        conn.rollback()
+
     cur.execute("""
-        SELECT content, metadata, 1 - (embedding <=> %(emb)s::vector) AS similarity
+        SELECT content, metadata, 1 - (embedding_v2 <=> %(emb)s::vector) AS similarity
         FROM cognitive_memories
-        WHERE project_code = %(code)s
-        ORDER BY embedding <=> %(emb)s::vector LIMIT %(k)s
+        WHERE project_code = %(code)s AND embedding_v2 IS NOT NULL
+        ORDER BY embedding_v2 <=> %(emb)s::vector LIMIT %(k)s
     """, {"emb": embedding, "code": data.project_code, "k": data.top_k})
-    results = [{"content": r[0], "metadata": r[1], "score": r[2]} for r in cur.fetchall()]
+    rows = cur.fetchall()
+
+    # Fallback aman ke kolom legacy 1536-dim bila proyek arsip belum di-backfill
+    if not rows:
+        cur.execute("SELECT 1 FROM cognitive_memories WHERE project_code = %s AND embedding IS NOT NULL LIMIT 1;", (data.project_code,))
+        if cur.fetchone():
+            cur.close()
+            conn.close()
+            leg_emb = generate_embedding(
+                data.query,
+                model=settings.LEGACY_EMBEDDING_MODEL,
+                expected_dim=settings.LEGACY_EMBEDDING_DIM,
+            )
+            conn = get_db_connection()
+            cur = conn.cursor()
+            try:
+                cur.execute("SELECT 1 FROM cognitive_memories LIMIT 1;")
+                cur.execute("SET LOCAL hnsw.iterative_scan = relaxed_order;")
+            except Exception:
+                conn.rollback()
+            cur.execute("""
+                SELECT content, metadata, 1 - (embedding <=> %(emb)s::vector) AS similarity
+                FROM cognitive_memories
+                WHERE project_code = %(code)s AND embedding IS NOT NULL
+                ORDER BY embedding <=> %(emb)s::vector LIMIT %(k)s
+            """, {"emb": leg_emb, "code": data.project_code, "k": data.top_k})
+            rows = cur.fetchall()
+            mode = f"v1_fallback_{settings.LEGACY_EMBEDDING_MODEL}_{settings.LEGACY_EMBEDDING_DIM}"
+
+    results = [{"content": r[0], "metadata": r[1], "score": float(r[2])} for r in rows]
     cur.close()
     _record_project_agent(conn, data.project_code, agent_name)
     conn.close()
-    return {"status": "success", "data": results, "agent": agent_name}
+    return {"status": "success", "data": results, "agent": agent_name, "embedding_mode": mode}
 
 
 # ── WebSocket Bridge ────────────────────────────────────────────────────────────

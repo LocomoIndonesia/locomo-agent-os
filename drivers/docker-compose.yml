@@ -43,8 +43,8 @@ services:
     environment:
       - DATABASE_URL=postgresql://${POSTGRES_USER:-locomo}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@pgvector-db:5432/${POSTGRES_DB:-locomo_memory}
       - OLLAMA_URL=http://ollama-local:11434
-      - EMBEDDING_MODEL=qwen2.5:1.5b
-      - EMBEDDING_DIM=1536
+      - EMBEDDING_MODEL=qwen3-embedding:0.6b
+      - EMBEDDING_DIM=1024
       - LOCOMO_HOME=/root/.locomo.agent
       - LOCOMO_ENV=production
       - LOCOMO_INSIDE_GATEWAY=1

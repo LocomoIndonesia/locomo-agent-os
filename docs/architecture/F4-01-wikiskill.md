@@ -7,6 +7,8 @@
 > **Fase:** FASE 4 — Kognitif & Memori  
 > **Basis Teoretis:** Tang et al., *"WikiSkill: Lifelong Learning for Autonomous Agents with Persistent Memory"*, Google Research (arXiv:2608.27454)  
 > **Target Database:** `locomo_memory_dev` (PostgreSQL 16 + pgvector)
+>
+> **Update `AD-015` (2026-12-25):** `wiki_skill_embeddings` kini menggunakan **`embedding_v2 VECTOR(1024)`** (`qwen3-embedding:0.6b`, HNSW `idx_wiki_skill_emb_v2_hnsw`). Spesifikasi `1536-dim` / `qwen2.5:1.5b` di dokumen baseline ini dipertahankan sebagai arsip referensi v12.
 
 ---
 

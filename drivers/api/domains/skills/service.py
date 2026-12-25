@@ -6,7 +6,7 @@ Fungsi:
   1. Scan direktori skills/library/ (39 skill dari 5 provider).
   2. Parse frontmatter YAML dan ekstrak Markdown body (The Iron Law, Triggers, Content).
   3. Hitung SHA-256 content_hash untuk deteksi perubahan / idempotency.
-  4. Bangun intent summary (~150-250 token) untuk embedding efisien via Ollama (qwen2.5:1.5b -> 1536 dim).
+  4. Bangun intent summary (~150-250 token) untuk embedding efisien via Ollama (qwen3-embedding:0.6b -> 1024 dim, AD-015).
   5. Upsert ke tabel PostgreSQL: wiki_skills & wiki_skill_embeddings (HNSW cosine).
 """
 
@@ -20,8 +20,8 @@ import requests
 import psycopg2
 
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://ollama-local:11434")
-EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "qwen2.5:1.5b")
-EMBEDDING_DIM = 1536
+EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "qwen3-embedding:0.6b")
+EMBEDDING_DIM = int(os.getenv("EMBEDDING_DIM", "1024"))
 
 
 def compute_content_hash(text: str) -> str:
@@ -148,15 +148,16 @@ def build_intent_text(parsed: Dict[str, Any]) -> str:
 
 
 def fetch_embedding_from_ollama(text: str) -> Optional[List[float]]:
-    """Memanggil Ollama API untuk menghasilkan vektor 1536-dimensi (qwen2.5:1.5b)."""
+    """Memanggil Ollama /api/embed untuk menghasilkan vektor 1024-dimensi (AD-015: qwen3-embedding:0.6b)."""
     try:
         res = requests.post(
-            f"{OLLAMA_URL}/api/embeddings",
-            json={"model": EMBEDDING_MODEL, "prompt": text},
+            f"{OLLAMA_URL}/api/embed",
+            json={"model": EMBEDDING_MODEL, "input": text},
             timeout=60
         )
         if res.status_code == 200:
-            emb = res.json().get("embedding")
+            embs = res.json().get("embeddings") or []
+            emb = embs[0] if embs else None
             if emb and len(emb) == EMBEDDING_DIM:
                 return emb
     except Exception as e:
@@ -274,16 +275,20 @@ def ingest_skills_from_library(
             ))
             skill_id = cur.fetchone()[0]
 
-            # Upsert ke wiki_skill_embeddings jika embedding berhasil
+            # Upsert ke wiki_skill_embeddings.embedding_v2 jika embedding berhasil
             if emb:
                 cur.execute("""
-                    INSERT INTO wiki_skill_embeddings (skill_id, embedding, embedded_at, model_used)
-                    VALUES (%s, %s, CURRENT_TIMESTAMP, %s)
-                    ON CONFLICT (skill_id) DO UPDATE SET
-                        embedding   = EXCLUDED.embedding,
-                        embedded_at = CURRENT_TIMESTAMP,
-                        model_used  = EXCLUDED.model_used;
-                """, (skill_id, emb, EMBEDDING_MODEL))
+                    UPDATE wiki_skill_embeddings
+                    SET embedding_v2       = %s,
+                        embedding_v2_model = %s,
+                        embedded_at        = CURRENT_TIMESTAMP
+                    WHERE skill_id = %s;
+                """, (emb, EMBEDDING_MODEL, skill_id))
+                if cur.rowcount == 0:
+                    cur.execute("""
+                        INSERT INTO wiki_skill_embeddings (skill_id, embedding, embedding_v2, embedding_v2_model, embedded_at, model_used)
+                        VALUES (%s, array_fill(0::real, ARRAY[1536])::vector, %s, %s, CURRENT_TIMESTAMP, %s);
+                    """, (skill_id, emb, EMBEDDING_MODEL, EMBEDDING_MODEL))
 
             conn.commit()
             total_ingested += 1

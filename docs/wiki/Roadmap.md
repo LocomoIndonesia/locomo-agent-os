@@ -5,7 +5,7 @@ Roadmap ini merangkum capaian terkini dan prioritas evolusi **Locomo Agent OS** 
 ## Selesai (Baseline v12 + Open-Source Launch)
 - [x] Arsitektur modular FastAPI Gateway 9 domain (`DEV :8100` / `LIVE :8000`) & isolasi DB terpisah.
 - [x] Bootstrap Auto-Upgrade & Version Sync (`F1-04`, DEV-only) dengan verifikasi & rollback.
-- [x] Live Stream Event Bus (`F6-01`), Graphify Daemon (`F3-01`), dan `WikiSkill` search (`VECTOR(1536)`).
+- [x] Live Stream Event Bus (`F6-01`), Graphify Daemon (`F3-01`), dan `WikiSkill` search (`embedding_v2 VECTOR(1024)` via `qwen3-embedding:0.6b`, `AD-015`).
 - [x] Audit keamanan pra-publik (secret/path cleanup, Apache License 2.0, author `noreply` GitHub).
 - [x] Rilis publik repositori **[`LocomoIndonesia/locomo-agent-os`](https://github.com/LocomoIndonesia/locomo-agent-os)** + arsip 25 dokumen desain & riset.
 
