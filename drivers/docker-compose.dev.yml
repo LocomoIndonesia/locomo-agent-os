@@ -9,9 +9,9 @@ services:
     build:
       context: ./api
     ports:
-      - "8100:8000"     # HTTP & MCP API (DEV)
-      - "8101:8001"     # WebSocket (DEV)
-      - "18890:18889"   # A2A (DEV)
+      - "127.0.0.1:8100:8000"     # HTTP & MCP API (DEV)
+      - "127.0.0.1:8101:8001"     # WebSocket (DEV)
+      - "127.0.0.1:18890:18889"   # A2A (DEV)
     environment:
       - LOCOMO_ENV=development
       - DATABASE_URL=postgresql://${POSTGRES_USER:-locomo}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@locomo-pgvector-db:5432/${POSTGRES_DB_DEV:-locomo_memory_dev}
