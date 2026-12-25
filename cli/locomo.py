@@ -420,6 +420,11 @@ def main():
     p_log.add_argument("--type", choices=["changelog", "error"], default="changelog")
     p_log.add_argument("--msg", required=True, help="Pesan log")
 
+    # scan (Hybrid Graphify push — zero Docker mount!)
+    p_scan = subparsers.add_parser("scan", help="Ekstrak AST repo-map + symbols.json secara lokal & push ke Gateway")
+    p_scan.add_argument("path", default=".", nargs="?", help="Path direktori project")
+    p_scan.add_argument("--code", help="Kode unik project (default: baca dari .locomo atau nama folder)", default=None)
+
     args = parser.parse_args()
     if args.command == "init":
         init_cmd(args)
@@ -435,8 +440,55 @@ def main():
         test_models_cmd(args)
     elif args.command == "log":
         log_cmd(args)
+    elif args.command == "scan":
+        scan_cmd(args)
     else:
         parser.print_help()
+
+
+def scan_cmd(args):
+    target_path = os.path.abspath(args.path)
+    if not os.path.isdir(target_path):
+        print(f"[-] Error: Direktori '{target_path}' tidak ditemukan.")
+        sys.exit(1)
+    project_code = args.code
+    locomo_ptr = os.path.join(target_path, ".locomo")
+    if not project_code and os.path.exists(locomo_ptr):
+        try:
+            with open(locomo_ptr, "r", encoding="utf-8") as f:
+                project_code = json.load(f).get("project_code")
+        except Exception:
+            pass
+    if not project_code:
+        project_code = os.path.basename(target_path)
+
+    api_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "drivers", "api"))
+    if api_dir not in sys.path:
+        sys.path.insert(0, api_dir)
+    from generate_repo_map import generate_repo_map
+    from symbol_index import build_symbol_index
+
+    print(f"[*] Memindai '{project_code}' di {target_path}...")
+    repo_map = generate_repo_map(target_path)
+    symbols_data = build_symbol_index(target_path)
+    payload = json.dumps({
+        "repo_map": repo_map,
+        "symbols": symbols_data,
+        "agent_name": "locomo-cli-scan",
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        f"{GATEWAY_URL}/context/{project_code}/graph",
+        data=payload,
+        headers={"Content-Type": "application/json", "X-Agent-Name": "locomo-cli-scan"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            res = json.loads(resp.read().decode("utf-8"))
+            print(f"[✓] Graph synced: symbols={res.get('symbol_count')}, repo_map_bytes={res.get('repo_map_bytes')}")
+    except Exception as e:
+        print(f"[-] Gagal push graph ke {GATEWAY_URL}: {e}")
+        sys.exit(1)
 
 
 if __name__ == "__main__":

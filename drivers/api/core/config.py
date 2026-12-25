@@ -5,7 +5,16 @@ class Settings:
     OLLAMA_URL: str = os.getenv("OLLAMA_URL", "http://ollama-local:11434")
     EMBEDDING_MODEL: str = os.getenv("EMBEDDING_MODEL", "qwen2.5:1.5b")
     EMBEDDING_DIM: int = int(os.getenv("EMBEDDING_DIM", "1536"))
-    LOCOMO_HOME: str = os.getenv("LOCOMO_HOME", "/root/.locomo.agent")
+    LOCOMO_HOME: str = os.getenv("LOCOMO_HOME", os.path.expanduser("~/.locomo.agent"))
+    LOCOMO_ENV: str = os.getenv("LOCOMO_ENV", "development")
+    GATEWAY_URL: str = os.getenv(
+        "GATEWAY_URL",
+        "http://localhost:8000" if os.getenv("LOCOMO_ENV") == "production" else "http://localhost:8100"
+    )
+    GATEWAY_WS_URL: str = os.getenv(
+        "GATEWAY_WS_URL",
+        GATEWAY_URL.replace("https://", "wss://").replace("http://", "ws://")
+    )
 
     def __init__(self):
         if not self.DB_URL:

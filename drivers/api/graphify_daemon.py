@@ -18,10 +18,12 @@ from typing import Dict, Any, List, Optional
 
 try:
     from generate_repo_map import generate_repo_map
+    from symbol_index import build_symbol_index
     from symbol_lookup import lookup_symbol_in_project
     from utils.ignore_rules import is_ignored_dir, is_source_code_file
 except ImportError:
     from .generate_repo_map import generate_repo_map
+    from .symbol_index import build_symbol_index
     from .symbol_lookup import lookup_symbol_in_project
     from .ignore_rules import is_ignored_dir, is_source_code_file
 
@@ -84,6 +86,7 @@ async def graphify_daemon_loop(get_db_conn_func, locomo_home: str, scan_interval
     """
     print(f"[Graphify Daemon] Background File Watcher aktif (interval: {scan_interval}s).")
     scanners: Dict[str, ProjectFileScanner] = {}
+    warned_unmounted = False
 
     while True:
         try:
@@ -95,21 +98,27 @@ async def graphify_daemon_loop(get_db_conn_func, locomo_home: str, scan_interval
             cur.close()
             conn.close()
 
+            missing_count = 0
             for code, wsl_p, win_p in projects:
                 target_dir = wsl_p or win_p
                 if not target_dir or not os.path.exists(target_dir):
+                    missing_count += 1
                     continue
 
                 if code not in scanners:
                     scanners[code] = ProjectFileScanner(target_dir)
-                    # Pastikan initial repo-map ada
+                    # Pastikan initial repo-map + symbols.json ada
                     _recompile_project_context(code, target_dir, locomo_home)
                     continue
 
                 scanner = scanners[code]
                 if scanner.check_for_changes():
-                    print(f"[Graphify Daemon] Perubahan file terdeteksi pada '{code}'. Mengkompilasi AST...")
+                    print(f"[Graphify Daemon] Perubahan file terdeteksi pada '{code}'. Mengkompilasi AST & symbols.json...")
                     _recompile_project_context(code, target_dir, locomo_home)
+
+            if missing_count > 0 and not warned_unmounted:
+                warned_unmounted = True
+                print(f"[Graphify Daemon] WARNING: {missing_count}/{len(projects)} path proyek tidak terlihat dari dalam container. Gunakan host-side watcher (scripts/locomo_host_watcher.py) atau CLI `locomo scan` (Zero Docker Mount).")
 
         except asyncio.CancelledError:
             print("[Graphify Daemon] Watcher dimatikan.")
@@ -119,18 +128,28 @@ async def graphify_daemon_loop(get_db_conn_func, locomo_home: str, scan_interval
 
 
 def _recompile_project_context(project_code: str, project_dir: str, locomo_home: str):
-    """Mengekstrak AST Zero-Body dan menyimpan ke repo-map.txt."""
+    """Mengekstrak AST Zero-Body (repo-map.txt) dan indeks simbol (symbols.json) secara atomik."""
     try:
         project_docs_dir = os.path.join(locomo_home, "docs", project_code)
         os.makedirs(project_docs_dir, exist_ok=True)
 
-        # 1. Generate Zero-Body AST Skeleton
+        # 1. Generate Zero-Body AST Skeleton (atomic)
         repo_map_content = generate_repo_map(project_dir)
         repo_map_path = os.path.join(project_docs_dir, "repo-map.txt")
-        with open(repo_map_path, "w", encoding="utf-8") as f:
+        tmp_rm = repo_map_path + ".tmp"
+        with open(tmp_rm, "w", encoding="utf-8") as f:
             f.write(repo_map_content)
+        os.replace(tmp_rm, repo_map_path)
 
-        print(f"[Graphify Daemon] repo-map.txt untuk '{project_code}' berhasil diperbarui.")
+        # 2. Generate Symbol Index JSON (atomic)
+        symbols_data = build_symbol_index(project_dir)
+        sym_path = os.path.join(project_docs_dir, "symbols.json")
+        tmp_sym = sym_path + ".tmp"
+        with open(tmp_sym, "w", encoding="utf-8") as f:
+            json.dump(symbols_data, f, ensure_ascii=False)
+        os.replace(tmp_sym, sym_path)
+
+        print(f"[Graphify Daemon] repo-map.txt & symbols.json ({symbols_data.get('symbol_count', 0)} simbol) untuk '{project_code}' diperbarui.")
     except Exception as e:
         print(f"[Graphify Daemon] Gagal recompile context '{project_code}': {e}")
 

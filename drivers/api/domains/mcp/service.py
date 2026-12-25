@@ -144,20 +144,49 @@ def install_mcp(app, api):
                 kwargs["request"] = None
         except (ValueError, TypeError):
             pass
-        if inspect.iscoroutinefunction(fn):
-            result = await fn(*positional, **kwargs)
-        else:
-            result = await run_in_threadpool(fn, *positional, **kwargs)
+        import time as _time
+        _t0 = _time.perf_counter()
+        _call_success = True
+        try:
+            if inspect.iscoroutinefunction(fn):
+                result = await fn(*positional, **kwargs)
+            else:
+                result = await run_in_threadpool(fn, *positional, **kwargs)
+            if isinstance(result, dict) and result.get("status") == "error":
+                _call_success = False
+        except Exception:
+            _call_success = False
+            raise
+        finally:
+            _dur_ms = int((_time.perf_counter() - _t0) * 1000)
+            p_code = args.get("project_code") or "_global"
+            _agent = caller_agent if caller_agent != "unknown-agent" else "mcp_agent"
+            _args_sum = json.dumps({k: str(v)[:120] for k, v in args.items() if k != "project_code"}, ensure_ascii=False)[:500]
+            try:
+                from core.config import settings as _settings
+                from core.database import get_db_connection as _get_db
+                _conn = _get_db(register=False)
+                _cur = _conn.cursor()
+                _cur.execute("""
+                    INSERT INTO tool_usage_log
+                        (project_code, tool_name, agent_id, args_summary, exit_code, duration_ms, success, env_target, used_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP);
+                """, (p_code, f"MCP:{name}", _agent, _args_sum, 0 if _call_success else 1, _dur_ms, _call_success, _settings.LOCOMO_ENV))
+                _conn.commit()
+                _cur.close()
+                _conn.close()
+            except Exception:
+                pass
 
-        # Autonomic Nervous System: Emit Event to Live Stream Context
+        # Autonomic Nervous System: Emit Event to Live Stream Context (zero cross-project bleed)
         try:
             from domains.events.service import emit_event
-            p_code = args.get("project_code") or "locomo-factory"
+            p_code = args.get("project_code") or "_global"
             emit_event(
                 project_code=p_code,
                 event_type="TOOL_CALL",
                 action=f"MCP:{name}",
-                payload={"args": {k: str(v)[:200] for k, v in args.items() if k != "project_code"}},
+                payload={"args": {k: str(v)[:200] for k, v in args.items() if k != "project_code"}, "duration_ms": _dur_ms, "success": _call_success},
                 task_id=args.get("task_id"),
                 source_agent=caller_agent if caller_agent != "unknown-agent" else "mcp_agent"
             )

@@ -59,13 +59,16 @@ def _record_project_agent(conn, project_code: str, agent_name: str):
 router = APIRouter(tags=["Cortex"])
 
 class ProjectInit(BaseModel):
-    project_code:  str
-    project_name:  str
-    wsl_path:      Optional[str] = None
-    windows_path:  Optional[str] = None
-    api_key_hash:  Optional[str] = None
-    tech_stack:    Optional[Dict[str, str]] = None
-    agent_name:    Optional[str] = None
+    project_code:        str
+    project_name:        str
+    wsl_path:            Optional[str] = None
+    windows_path:        Optional[str] = None
+    api_key_hash:        Optional[str] = None
+    tech_stack:          Optional[Dict[str, str]] = None
+    agent_name:          Optional[str] = None
+    parent_project_code: Optional[str] = None
+    workspace_root:      Optional[str] = None
+    project_role:        Optional[str] = "standalone"
 
 class ContextBundlePayload(BaseModel):
     project_code: str
@@ -80,17 +83,24 @@ def init_project(data: ProjectInit, request: Request):
     cur = conn.cursor()
     cur.execute("""
         INSERT INTO os_projects
-            (project_code, project_name, wsl_path, windows_path, api_key_hash, tech_stack, last_agent, last_agent_at)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP)
+            (project_code, project_name, wsl_path, windows_path, api_key_hash, tech_stack, last_agent, last_agent_at, parent_project_code, workspace_root, project_role)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP, %s, %s, %s)
         ON CONFLICT (project_code) DO UPDATE SET
-            project_name  = EXCLUDED.project_name,
-            wsl_path      = COALESCE(EXCLUDED.wsl_path,     os_projects.wsl_path),
-            windows_path  = COALESCE(EXCLUDED.windows_path, os_projects.windows_path),
-            api_key_hash  = COALESCE(EXCLUDED.api_key_hash, os_projects.api_key_hash),
-            tech_stack    = COALESCE(EXCLUDED.tech_stack,   os_projects.tech_stack),
-            last_agent    = EXCLUDED.last_agent,
-            last_agent_at = CURRENT_TIMESTAMP
-    """, (data.project_code, data.project_name, data.wsl_path, data.windows_path, data.api_key_hash, Json(data.tech_stack) if data.tech_stack else None, agent_name))
+            project_name        = EXCLUDED.project_name,
+            wsl_path            = COALESCE(EXCLUDED.wsl_path,     os_projects.wsl_path),
+            windows_path        = COALESCE(EXCLUDED.windows_path, os_projects.windows_path),
+            api_key_hash        = COALESCE(EXCLUDED.api_key_hash, os_projects.api_key_hash),
+            tech_stack          = COALESCE(EXCLUDED.tech_stack,   os_projects.tech_stack),
+            last_agent          = EXCLUDED.last_agent,
+            last_agent_at       = CURRENT_TIMESTAMP,
+            parent_project_code = COALESCE(EXCLUDED.parent_project_code, os_projects.parent_project_code),
+            workspace_root      = COALESCE(EXCLUDED.workspace_root,      os_projects.workspace_root),
+            project_role        = COALESCE(EXCLUDED.project_role,        os_projects.project_role)
+    """, (
+        data.project_code, data.project_name, data.wsl_path, data.windows_path,
+        data.api_key_hash, Json(data.tech_stack) if data.tech_stack else None, agent_name,
+        data.parent_project_code, data.workspace_root, data.project_role or "standalone"
+    ))
     conn.commit()
     cur.close()
     conn.close()
@@ -142,8 +152,38 @@ def init_project(data: ProjectInit, request: Request):
         "docs_path": project_docs_dir,
         "wsl_path": data.wsl_path,
         "windows_path": data.windows_path,
+        "parent_project_code": data.parent_project_code,
+        "workspace_root": data.workspace_root,
+        "project_role": data.project_role or "standalone",
         "last_agent": agent_name
     }
+
+
+@router.get("/project/tree/{workspace_code}")
+def get_project_tree(workspace_code: str):
+    """Mengembalikan hierarki multi-project (parent workspace + seluruh sub-proyek)."""
+    conn = get_db_connection(register=False)
+    cur = conn.cursor()
+    cur.execute("""
+        SELECT project_code, project_name, wsl_path, windows_path, parent_project_code, workspace_root, project_role, last_agent, last_agent_at
+        FROM os_projects
+        WHERE project_code = %s OR parent_project_code = %s
+        ORDER BY CASE WHEN project_code = %s THEN 0 ELSE 1 END, project_code;
+    """, (workspace_code, workspace_code, workspace_code))
+    rows = cur.fetchall()
+    cur.close()
+    conn.close()
+    if not rows:
+        raise HTTPException(status_code=404, detail=f"Workspace '{workspace_code}' tidak ditemukan.")
+    items = [
+        {
+            "project_code": r[0], "project_name": r[1], "wsl_path": r[2],
+            "windows_path": r[3], "parent_project_code": r[4], "workspace_root": r[5],
+            "project_role": r[6], "last_agent": r[7], "last_agent_at": str(r[8]) if r[8] else None,
+        }
+        for r in rows
+    ]
+    return {"status": "success", "workspace_code": workspace_code, "count": len(items), "projects": items}
 
 
 # ── Pilar 2: Smart Environment Project Metadata ───────────────────────────────
@@ -290,14 +330,63 @@ def append_changelog(data: LogPayload, request: Request):
     os.makedirs(project_docs_dir, exist_ok=True)
     changelog_path = os.path.join(project_docs_dir, "changelog.md")
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    with open(changelog_path, "a") as f:
+    with open(changelog_path, "a", encoding="utf-8") as f:
         f.write(f"- **[{timestamp}] [{agent_name}]** {data.message}\n")
 
     conn = get_db_connection(register=False)
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            "INSERT INTO changelog (project_code, agent_name, message) VALUES (%s, %s, %s);",
+            (data.project_code, agent_name, data.message),
+        )
+        conn.commit()
+        cur.close()
+    except Exception as e:
+        print(f"[Changelog DB Mirror Warning] {e}")
     _record_project_agent(conn, data.project_code, agent_name)
     conn.close()
 
     return {"status": "logged", "agent": agent_name}
+
+
+@router.get("/memory/error")
+def get_error_traces(project_code: str, limit: int = 50):
+    """Membaca error traces terbaru proyek (DB error_traces + mirror error-traces.log)."""
+    limit = min(max(limit, 1), 200)
+    db_rows = []
+    try:
+        conn = get_db_connection(register=False)
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT id, agent_name, message, created_at
+            FROM error_traces
+            WHERE project_code = %s
+            ORDER BY created_at DESC LIMIT %s;
+        """, (project_code, limit))
+        for r in cur.fetchall():
+            db_rows.append({"id": str(r[0]), "agent_name": r[1], "message": r[2], "created_at": str(r[3])})
+        cur.close()
+        conn.close()
+    except Exception:
+        pass
+
+    log_lines = []
+    error_path = os.path.join(settings.LOCOMO_HOME, "docs", project_code, "error-traces.log")
+    if os.path.exists(error_path):
+        try:
+            with open(error_path, "r", encoding="utf-8", errors="ignore") as f:
+                log_lines = [line.rstrip("\n") for line in f.readlines()[-limit:]]
+        except Exception:
+            pass
+
+    return {
+        "status": "success",
+        "project_code": project_code,
+        "db_count": len(db_rows),
+        "errors": db_rows,
+        "log_tail": log_lines,
+    }
 
 
 @router.post("/memory/error")
@@ -307,14 +396,76 @@ def append_error(data: LogPayload, request: Request):
     os.makedirs(project_docs_dir, exist_ok=True)
     error_path = os.path.join(project_docs_dir, "error-traces.log")
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    with open(error_path, "a") as f:
+    with open(error_path, "a", encoding="utf-8") as f:
         f.write(f"[{timestamp}] [{agent_name}] ERROR: {data.message}\n")
 
     conn = get_db_connection(register=False)
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            "INSERT INTO error_traces (project_code, agent_name, message) VALUES (%s, %s, %s);",
+            (data.project_code, agent_name, data.message),
+        )
+        conn.commit()
+        cur.close()
+    except Exception as e:
+        print(f"[Error Trace DB Mirror Warning] {e}")
     _record_project_agent(conn, data.project_code, agent_name)
     conn.close()
 
     return {"status": "logged", "agent": agent_name}
+
+
+class GraphPushPayload(BaseModel):
+    repo_map: str
+    symbols: Optional[Dict[str, Any]] = None
+    commit_sha: Optional[str] = None
+    scanned_at: Optional[str] = None
+    agent_name: Optional[str] = None
+
+
+@router.post("/context/{project_code}/graph")
+def push_project_graph(project_code: str, data: GraphPushPayload, request: Request):
+    """Menerima hasil AST repo-map.txt + symbols.json dari Host Watcher atau CLI `locomo scan` (Zero Docker Mount)."""
+    agent_name = _resolve_agent_name(request, data.agent_name)
+    project_docs_dir = os.path.join(settings.LOCOMO_HOME, "docs", project_code)
+    os.makedirs(project_docs_dir, exist_ok=True)
+
+    # Atomic write repo-map.txt
+    repo_map_path = os.path.join(project_docs_dir, "repo-map.txt")
+    tmp_rm = repo_map_path + ".tmp"
+    with open(tmp_rm, "w", encoding="utf-8") as f:
+        f.write(data.repo_map)
+    os.replace(tmp_rm, repo_map_path)
+
+    symbol_count = 0
+    if data.symbols is not None:
+        sym_path = os.path.join(project_docs_dir, "symbols.json")
+        tmp_sym = sym_path + ".tmp"
+        with open(tmp_sym, "w", encoding="utf-8") as f:
+            json.dump(data.symbols, f, ensure_ascii=False)
+        os.replace(tmp_sym, sym_path)
+        symbol_count = int(data.symbols.get("symbol_count", len(data.symbols.get("symbols", []))))
+
+    try:
+        from domains.events.service import emit_event
+        emit_event(
+            project_code=project_code,
+            event_type="GRAPH_UPDATED",
+            action="HYBRID_GRAPH_PUSH",
+            payload={"commit_sha": data.commit_sha, "symbol_count": symbol_count, "repo_map_bytes": len(data.repo_map.encode("utf-8"))},
+            source_agent=agent_name,
+        )
+    except Exception:
+        pass
+
+    return {
+        "status": "success",
+        "project_code": project_code,
+        "repo_map_bytes": len(data.repo_map.encode("utf-8")),
+        "symbol_count": symbol_count,
+        "commit_sha": data.commit_sha,
+    }
 
 
 # ── Long-Term Memory (pgvector) ────────────────────────────────────────────────

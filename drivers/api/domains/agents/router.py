@@ -5,6 +5,7 @@ from typing import List, Optional, Dict, Any
 from datetime import datetime
 import json
 import psycopg2
+from psycopg2.extras import Json
 from core.config import settings
 from core.database import get_db_connection
 from domains.agents.service import (
@@ -12,6 +13,7 @@ from domains.agents.service import (
     execute_agent_delegation, check_agent_health, check_all_agents_health,
     select_agent_for_task, resolve_model_for_task
 )
+from domains.agents.role_loader import load_roles, get_role, infer_role, match_wiki_skills_for_task
 from domains.agents.file_locks import acquire_locks, release_locks, transfer_locks, list_active_locks, renew_locks_for_task
 
 router = APIRouter(tags=["Agents & Tasks"])
@@ -22,6 +24,21 @@ def api_list_worker_agents():
     agents = get_all_worker_agents(conn)
     conn.close()
     return {"status": "success", "count": len(agents), "agents": agents}
+
+
+@router.get("/roles")
+def api_list_roles():
+    """Daftar seluruh role terstruktur dari skills/roles/."""
+    roles = load_roles(settings.LOCOMO_HOME)
+    return {"status": "success", "count": len(roles), "roles": list(roles.values())}
+
+
+@router.get("/roles/{role_id}")
+def api_get_role(role_id: str):
+    role = get_role(settings.LOCOMO_HOME, role_id)
+    if not role:
+        raise HTTPException(status_code=404, detail=f"Role '{role_id}' tidak ditemukan.")
+    return {"status": "success", "role": role}
 
 
 class AgentRegisterPayload(BaseModel):
@@ -80,21 +97,43 @@ class TaskCreatePayload(BaseModel):
     required_capabilities: Optional[List[str]] = None
     target_agent: Optional[str] = None
     fallback_chain: Optional[List[str]] = None
+    role: Optional[str] = None
+    harness: Optional[str] = None
+    model: Optional[str] = None
+    spec_ref: Optional[str] = None
+    acceptance_criteria: Optional[List[str]] = None
+    verifier_cmd: Optional[str] = None
 
 
 class TaskClaimPayload(BaseModel):
     task_id: str
     worker_id: str
+    worktree_path: Optional[str] = None
+
+
+class TaskClaimNextPayload(BaseModel):
+    worker_id: str
+    project_code: Optional[str] = None
+    worktree_path: Optional[str] = None
 
 
 class TaskHeartbeatPayload(BaseModel):
     task_id: str
+    fencing_token: Optional[int] = None
+
+
+class TaskRecoverPayload(BaseModel):
+    task_id: str
+    reason: Optional[str] = "worker_crashed_or_timed_out"
 
 
 class TaskCompletePayload(BaseModel):
     task_id: str
     status: Optional[str] = "COMPLETED"
     result_summary: Optional[str] = None
+    fencing_token: Optional[int] = None
+    verifier_exit_code: Optional[int] = None
+    verifier_output: Optional[str] = None
 
 
 @router.post("/tasks/create")
@@ -117,14 +156,30 @@ def api_create_task(data: TaskCreatePayload):
         else:
             assigned_agent = "agy"
 
+    # Resolusi Role (Harness vs Model vs Role terpisah) + Auto-Match WikiSkill
+    resolved_role = data.role or infer_role(settings.LOCOMO_HOME, data.label, data.required_capabilities)
+    role_profile = get_role(settings.LOCOMO_HOME, resolved_role)
+    suggested_skills = match_wiki_skills_for_task(conn, data.label, resolved_role, limit=3)
+    primary_skill = suggested_skills[0]["slug"] if suggested_skills else None
+    resolved_model = data.model or assigned_model
+    resolved_harness = data.harness or assigned_agent
+
+    resolved_model_str = (
+        resolved_model.get("model") if isinstance(resolved_model, dict) else resolved_model
+    )
     cur.execute("""
         INSERT INTO task_registry
-            (project_code, label, status, worker_id, worker_kind, complexity_score, required_capabilities, fallback_chain)
-        VALUES (%s, %s, 'PENDING', %s, 'cli', %s, %s, %s)
-        RETURNING task_id, project_code, label, status, worker_id, complexity_score, required_capabilities, fallback_chain, created_at;
+            (project_code, label, status, worker_id, worker_kind, complexity_score,
+             required_capabilities, fallback_chain, skill_used,
+             assigned_role, assigned_harness, assigned_model,
+             spec_ref, acceptance_criteria, verifier_cmd)
+        VALUES (%s, %s, 'PENDING', %s, 'cli', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        RETURNING task_id, project_code, label, status, worker_id, complexity_score, required_capabilities, fallback_chain, created_at, skill_used, fencing_token;
     """, (
         data.project_code, data.label, assigned_agent, data.complexity_score or 1,
-        Json(data.required_capabilities or []), Json(fallback_chain)
+        Json(data.required_capabilities or []), Json(fallback_chain), primary_skill,
+        resolved_role, resolved_harness, resolved_model_str,
+        data.spec_ref, Json(data.acceptance_criteria or []), data.verifier_cmd
     ))
     row = cur.fetchone()
     conn.commit()
@@ -139,12 +194,94 @@ def api_create_task(data: TaskCreatePayload):
             "label": row[2],
             "status": row[3],
             "assigned_worker": row[4],
+            "assignment": {
+                "harness": resolved_harness,
+                "model": resolved_model,
+                "role": resolved_role,
+            },
+            "role_profile": role_profile,
+            "skill_used": row[9],
+            "suggested_skills": suggested_skills,
+            "spec_ref": data.spec_ref,
+            "acceptance_criteria": data.acceptance_criteria or [],
+            "verifier_cmd": data.verifier_cmd,
+            "fencing_token": row[10],
             "complexity_score": row[5],
             "required_capabilities": row[6],
             "fallback_chain": row[7],
-            "assigned_model": assigned_model,
+            "assigned_model": resolved_model,
             "created_at": str(row[8])
         }
+    }
+
+
+@router.post("/tasks/claim-next")
+def api_claim_next_task(data: TaskClaimNextPayload):
+    """Atomic Queue Claim menggunakan PostgreSQL FOR UPDATE SKIP LOCKED + Fencing Token."""
+    conn = get_db_connection()
+    cur = conn.cursor()
+    try:
+        if data.project_code:
+            cur.execute("""
+                SELECT task_id, project_code, label
+                FROM task_registry
+                WHERE status IN ('PENDING', 'STALE') AND project_code = %s
+                ORDER BY created_at ASC
+                FOR UPDATE SKIP LOCKED
+                LIMIT 1;
+            """, (data.project_code,))
+        else:
+            cur.execute("""
+                SELECT task_id, project_code, label
+                FROM task_registry
+                WHERE status IN ('PENDING', 'STALE')
+                ORDER BY created_at ASC
+                FOR UPDATE SKIP LOCKED
+                LIMIT 1;
+            """)
+        cand = cur.fetchone()
+        if not cand:
+            conn.commit()
+            return {"status": "empty", "task": None}
+
+        task_id, p_code, label = cand
+        cur.execute("""
+            UPDATE task_registry
+            SET status = 'IN_PROGRESS',
+                worker_id = %s,
+                fencing_token = COALESCE(fencing_token, 0) + 1,
+                worktree_path = COALESCE(%s, worktree_path),
+                last_heartbeat = NOW()
+            WHERE task_id = %s
+            RETURNING task_id, project_code, label, status, worker_id, fencing_token, last_heartbeat, spec_ref, acceptance_criteria, verifier_cmd;
+        """, (data.worker_id, data.worktree_path, task_id))
+        row = cur.fetchone()
+
+        cur.execute("""
+            INSERT INTO worker_attempts (task_id, project_code, worker_id, fencing_token, status, worktree_path)
+            VALUES (%s, %s, %s, %s, 'RUNNING', %s)
+            RETURNING attempt_id;
+        """, (task_id, p_code, data.worker_id, row[5], data.worktree_path))
+        attempt_id = cur.fetchone()[0]
+        cur.execute("UPDATE task_registry SET attempt_id = %s WHERE task_id = %s;", (attempt_id, task_id))
+        conn.commit()
+    finally:
+        cur.close()
+        conn.close()
+
+    return {
+        "status": "success",
+        "task_id": str(row[0]),
+        "attempt_id": str(attempt_id),
+        "project_code": row[1],
+        "label": row[2],
+        "task_status": row[3],
+        "worker_id": row[4],
+        "fencing_token": int(row[5]),
+        "last_heartbeat": str(row[6]),
+        "spec_ref": row[7],
+        "acceptance_criteria": row[8] or [],
+        "verifier_cmd": row[9],
     }
 
 
@@ -156,23 +293,38 @@ def api_claim_task(data: TaskClaimPayload):
         UPDATE task_registry
         SET status = 'IN_PROGRESS',
             worker_id = %s,
+            fencing_token = COALESCE(fencing_token, 0) + 1,
+            worktree_path = COALESCE(%s, worktree_path),
             last_heartbeat = NOW()
         WHERE task_id = %s AND status IN ('PENDING', 'STALE')
-        RETURNING task_id, project_code, label, status, worker_id, last_heartbeat;
-    """, (data.worker_id, data.task_id))
+        RETURNING task_id, project_code, label, status, worker_id, last_heartbeat, fencing_token;
+    """, (data.worker_id, data.worktree_path, data.task_id))
     row = cur.fetchone()
+    if not row:
+        conn.commit()
+        cur.close()
+        conn.close()
+        raise HTTPException(status_code=409, detail="Task tidak dapat di-claim (mungkin sudah diambil atau selesai).")
+
+    cur.execute("""
+        INSERT INTO worker_attempts (task_id, project_code, worker_id, fencing_token, status, worktree_path)
+        VALUES (%s, %s, %s, %s, 'RUNNING', %s)
+        RETURNING attempt_id;
+    """, (row[0], row[1], data.worker_id, row[6], data.worktree_path))
+    attempt_id = cur.fetchone()[0]
+    cur.execute("UPDATE task_registry SET attempt_id = %s WHERE task_id = %s;", (attempt_id, row[0]))
     conn.commit()
     cur.close()
     conn.close()
-    if not row:
-        raise HTTPException(status_code=409, detail="Task tidak dapat di-claim (mungkin sudah diambil atau selesai).")
     return {
         "status": "success",
         "task_id": str(row[0]),
+        "attempt_id": str(attempt_id),
         "project_code": row[1],
         "label": row[2],
-        "status": row[3],
+        "task_status": row[3],
         "worker_id": row[4],
+        "fencing_token": int(row[6]),
         "last_heartbeat": str(row[5])
     }
 
@@ -181,23 +333,85 @@ def api_claim_task(data: TaskClaimPayload):
 def api_report_heartbeat(data: TaskHeartbeatPayload):
     conn = get_db_connection()
     cur = conn.cursor()
-    cur.execute("""
-        UPDATE task_registry
-        SET last_heartbeat = NOW()
-        WHERE task_id = %s AND status = 'IN_PROGRESS'
-        RETURNING task_id, last_heartbeat;
-    """, (data.task_id,))
+    if data.fencing_token is not None:
+        cur.execute("""
+            UPDATE task_registry
+            SET last_heartbeat = NOW()
+            WHERE task_id = %s AND status = 'IN_PROGRESS' AND fencing_token = %s
+            RETURNING task_id, last_heartbeat, fencing_token;
+        """, (data.task_id, data.fencing_token))
+    else:
+        cur.execute("""
+            UPDATE task_registry
+            SET last_heartbeat = NOW()
+            WHERE task_id = %s AND status = 'IN_PROGRESS'
+            RETURNING task_id, last_heartbeat, fencing_token;
+        """, (data.task_id,))
     row = cur.fetchone()
     conn.commit()
     cur.close()
 
+    if not row:
+        conn.close()
+        raise HTTPException(
+            status_code=409 if data.fencing_token is not None else 404,
+            detail="Heartbeat ditolak: task tidak IN_PROGRESS atau fencing_token kedaluwarsa (stale worker)."
+        )
+
     # Perbarui masa sewa file locks yang dipegang task ini
     renewed_locks = renew_locks_for_task(conn, data.task_id)
-
     conn.close()
-    if not row:
-        raise HTTPException(status_code=404, detail="Task tidak ditemukan atau tidak sedang IN_PROGRESS.")
-    return {"status": "success", "task_id": str(row[0]), "last_heartbeat": str(row[1]), "renewed_locks": renewed_locks}
+    return {"status": "success", "task_id": str(row[0]), "fencing_token": int(row[2]), "last_heartbeat": str(row[1]), "renewed_locks": renewed_locks}
+
+
+@router.post("/tasks/recover")
+def api_recover_task(data: TaskRecoverPayload):
+    """Agent Substitution: memindahkan task yang worker-nya crash/hang kembali ke STALE tanpa menghapus state task."""
+    conn = get_db_connection()
+    cur = conn.cursor()
+    cur.execute("""
+        SELECT task_id, project_code, fencing_token, retry_count, attempt_id
+        FROM task_registry
+        WHERE task_id = %s AND status = 'IN_PROGRESS'
+        FOR UPDATE;
+    """, (data.task_id,))
+    t = cur.fetchone()
+    if not t:
+        conn.commit()
+        cur.close()
+        conn.close()
+        raise HTTPException(status_code=404, detail="Task tidak sedang IN_PROGRESS.")
+
+    task_id, p_code, cur_token, retries, attempt_id = t
+    new_retries = (retries or 0) + 1
+    new_status = "BLOCKED" if new_retries >= 3 else "STALE"
+
+    if attempt_id:
+        cur.execute("""
+            UPDATE worker_attempts
+            SET status = 'INTERRUPTED', error_summary = %s, ended_at = NOW()
+            WHERE attempt_id = %s;
+        """, (data.reason, attempt_id))
+
+    cur.execute("""
+        UPDATE task_registry
+        SET status = %s, retry_count = %s, worker_id = NULL
+        WHERE task_id = %s
+        RETURNING task_id, status, retry_count, fencing_token;
+    """, (new_status, new_retries, task_id))
+    updated = cur.fetchone()
+    conn.commit()
+    cur.close()
+    conn.close()
+
+    return {
+        "status": "success",
+        "task_id": str(updated[0]),
+        "task_status": updated[1],
+        "retry_count": updated[2],
+        "last_fencing_token": int(updated[3]),
+        "next_action": "ESCALATION_GATE" if new_status == "BLOCKED" else "READY_FOR_SUBSTITUTION",
+    }
 
 
 @router.post("/tasks/complete")
@@ -205,27 +419,101 @@ def api_complete_task(data: TaskCompletePayload):
     conn = get_db_connection()
     cur = conn.cursor()
     cur.execute("""
+        SELECT task_id, project_code, label, status, fencing_token, attempt_id, verifier_cmd
+        FROM task_registry
+        WHERE task_id = %s
+        FOR UPDATE;
+    """, (data.task_id,))
+    existing = cur.fetchone()
+    if not existing:
+        conn.commit()
+        cur.close()
+        conn.close()
+        raise HTTPException(status_code=404, detail="Task tidak ditemukan.")
+
+    _, p_code, label, cur_status, active_token, attempt_id, verifier_cmd = existing
+
+    # 1. Fencing Token Check (Anti Split-Brain!)
+    if data.fencing_token is not None and int(data.fencing_token) != int(active_token or 0):
+        conn.commit()
+        cur.close()
+        conn.close()
+        raise HTTPException(
+            status_code=409,
+            detail=f"Stale fencing_token ({data.fencing_token} != aktif {active_token}) ditolak — hasil worker lama dibuang."
+        )
+
+    target_status = (data.status or "COMPLETED").upper()
+
+    # 2. Deterministic Verifier Gate (Anti-False-Completion!)
+    if target_status == "COMPLETED" and (verifier_cmd or data.verifier_exit_code is not None):
+        if data.verifier_exit_code is None or int(data.verifier_exit_code) != 0:
+            cur.execute("""
+                UPDATE task_registry
+                SET verifier_exit_code = %s,
+                    verifier_output = %s
+                WHERE task_id = %s;
+            """, (data.verifier_exit_code, (data.verifier_output or "")[:2000], data.task_id))
+            conn.commit()
+            cur.close()
+            conn.close()
+            raise HTTPException(
+                status_code=422,
+                detail=f"Verifier Gate gagal: status COMPLETED ditolak (verifier_exit_code={data.verifier_exit_code}, wajib 0)."
+            )
+
+    cur.execute("""
         UPDATE task_registry
         SET status = %s,
-            completed_at = NOW()
+            verifier_exit_code = COALESCE(%s, verifier_exit_code),
+            verifier_output = COALESCE(%s, verifier_output),
+            completed_at = CASE WHEN %s = 'COMPLETED' THEN NOW() ELSE completed_at END
         WHERE task_id = %s
-        RETURNING task_id, project_code, label, status, completed_at;
-    """, (data.status or "COMPLETED", data.task_id))
+        RETURNING task_id, project_code, label, status, completed_at, fencing_token;
+    """, (target_status, data.verifier_exit_code, (data.verifier_output or "")[:2000] if data.verifier_output else None, target_status, data.task_id))
     row = cur.fetchone()
+
+    if attempt_id:
+        cur.execute("""
+            UPDATE worker_attempts
+            SET status = %s, ended_at = NOW(), error_summary = %s
+            WHERE attempt_id = %s;
+        """, (target_status, None if target_status == "COMPLETED" else (data.result_summary or "")[:500], attempt_id))
+
     conn.commit()
     cur.close()
     conn.close()
-    if not row:
-        raise HTTPException(status_code=404, detail="Task tidak ditemukan.")
 
     if data.result_summary and row[1]:
         try:
+            from domains.cortex.router import append_changelog, LogPayload
             append_changelog(LogPayload(
                 project_code=row[1],
                 message=f"[Task Completed: {row[2]}] {data.result_summary}"
-            ))
-        except Exception:
-            pass
+            ), request=None)
+        except Exception as e:
+            print(f"[CompleteTask Changelog Warning] {e}")
+
+    # Auto Episodic Compaction pada setiap penyelesaian task orkestrasi
+    if row[1] and (row[3] or "").upper() == "COMPLETED":
+        try:
+            import threading
+            from domains.events.service import emit_event, async_compact_task_events
+            emit_event(
+                project_code=row[1],
+                event_type="TASK_STATE",
+                action="TASK_COMPLETED",
+                payload={"task_id": str(row[0]), "label": row[2], "summary": (data.result_summary or "")[:300]},
+                task_id=str(row[0]),
+                source_agent="task_bus",
+            )
+            threading.Thread(
+                target=async_compact_task_events,
+                args=(row[1], str(row[0]), 50),
+                daemon=True,
+            ).start()
+        except Exception as e:
+            print(f"[CompleteTask Compaction Warning] {e}")
 
     return {
         "status": "success",

@@ -166,8 +166,8 @@ def async_compact_task_events(project_code: str, task_id: Optional[str] = None, 
 
     # 2. Embed via Ollama jika model tersedia
     try:
-        ollama_url = getattr(settings, "OLLAMA_URL", "http://localhost:11434")
-        emb_model = getattr(settings, "EMBEDDING_MODEL", "qwen2.5:1.5b")
+        ollama_url = settings.OLLAMA_URL
+        emb_model = settings.EMBEDDING_MODEL
         res = requests.post(
             f"{ollama_url}/api/embeddings",
             json={"model": emb_model, "prompt": episodic_content[:1500]},
@@ -175,7 +175,7 @@ def async_compact_task_events(project_code: str, task_id: Optional[str] = None, 
         )
         if res.status_code == 200:
             embedding = res.json().get("embedding")
-            if embedding and len(embedding) == 1536:
+            if embedding and len(embedding) == settings.EMBEDDING_DIM:
                 conn = get_db_connection(register=False)
                 cur = conn.cursor()
                 cur.execute("""
