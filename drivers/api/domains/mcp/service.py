@@ -79,16 +79,38 @@ def install_mcp(app, api):
         "claim_task": ("api_claim_task", "TaskClaimPayload"),
         "report_task_heartbeat": ("api_report_heartbeat", "TaskHeartbeatPayload"),
         "complete_task": ("api_complete_task", "TaskCompletePayload"),
+        "registry_discover_tools": ("api_discover_tools", "ToolDiscoverPayload"),
+        "registry_invoke_tool": ("api_invoke_tool", "ToolInvokePayload"),
     }
-    read_only = {"get_cortex_state", "query_memory", "list_worker_agents", "lookup_symbol", "list_active_tasks", "list_projects"}
+    read_only = {"get_cortex_state", "query_memory", "list_worker_agents", "lookup_symbol", "list_active_tasks", "list_projects", "registry_list_services", "registry_discover_tools"}
 
     @server.list_tools()
     async def list_tools():
-        return [types.Tool(**tool, annotations=types.ToolAnnotations(
+        core_tools = [types.Tool(**tool, annotations=types.ToolAnnotations(
             readOnlyHint=tool["name"] in read_only,
             destructiveHint=tool["name"] not in read_only,
-            openWorldHint=tool["name"] in {"semantic_ask", "query_memory", "store_memory", "delegate_to_worker_agent", "create_orchestration_task"},
+            openWorldHint=tool["name"] in {"semantic_ask", "query_memory", "store_memory", "delegate_to_worker_agent", "create_orchestration_task", "registry_invoke_tool"},
         )) for tool in manifest["tools"]]
+        # Dynamically attach ACTIVE services configured with expose_mode='eager' (AD-018)
+        eager_fn = api.get("list_eager_mcp_tools")
+        if eager_fn:
+            try:
+                eager_items = await run_in_threadpool(eager_fn)
+                for item in eager_items:
+                    ro = bool(item.get("read_only_hint", False))
+                    core_tools.append(types.Tool(
+                        name=item["name"],
+                        description=item["description"],
+                        inputSchema=item["inputSchema"],
+                        annotations=types.ToolAnnotations(
+                            readOnlyHint=ro,
+                            destructiveHint=not ro,
+                            openWorldHint=True,
+                        ),
+                    ))
+            except Exception as _exc:
+                logger.debug("eager federated tools load skipped: %s", _exc)
+        return core_tools
 
     @server.call_tool()
     async def call_tool(name, arguments):
@@ -105,6 +127,19 @@ def install_mcp(app, api):
             fn, positional, kwargs = api["api_list_tasks"], [], {"project_code": args.get("project_code"), "status": args.get("status")}
         elif name == "list_projects":
             fn, positional, kwargs = api["api_list_projects"], [], {}
+        elif name == "registry_list_services":
+            fn, positional, kwargs = api["api_list_services"], [], {
+                "service_kind": args.get("service_kind"),
+                "status": args.get("status"),
+            }
+        elif api.get("is_federated_tool_name") and api["is_federated_tool_name"](name):
+            caller_for_fed = _resolve_mcp_agent_name()
+            fn, positional, kwargs = api["invoke_federated_tool"], [], {
+                "qualified_tool": name,
+                "arguments": args,
+                "project_code": args.get("project_code"),
+                "actor_harness": caller_for_fed,
+            }
         elif name in payload_calls:
             fn_name, model_name = payload_calls[name]
             if name == "store_memory":

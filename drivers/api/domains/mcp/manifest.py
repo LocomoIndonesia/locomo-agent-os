@@ -237,6 +237,44 @@ MCP_MANIFEST = {
                 "type": "object",
                 "properties": {}
             }
+        },
+        {
+            "name": "registry_list_services",
+            "description": "Melihat daftar MCP server / API service / aplikasi yang terdaftar pada OS Service Registry",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "service_kind": {"type": "string", "description": "Filter opsional: mcp_server, http_api, app_ui, plugin_pack"},
+                    "status": {"type": "string", "description": "Filter opsional: ACTIVE, PENDING_APPROVAL, QUARANTINED, DISABLED"}
+                }
+            }
+        },
+        {
+            "name": "registry_discover_tools",
+            "description": "Mencari tool terfederasi dari service terdaftar secara progresif (hemat context window, hybrid vector 1024-dim + lexical)",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Deskripsi kapabilitas atau kata kunci tool yang dibutuhkan"},
+                    "project_code": {"type": "string"},
+                    "service_slug": {"type": "string"},
+                    "top_k": {"type": "integer", "default": 5}
+                },
+                "required": ["query"]
+            }
+        },
+        {
+            "name": "registry_invoke_tool",
+            "description": "Memanggil tool terfederasi (<slug>__<tool>) melalui zero-trust policy, project binding, dan DLP gate kernel",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "qualified_tool": {"type": "string", "description": "Nama tool terfederasi, mis. keylocker__list_refs"},
+                    "arguments": {"type": "object", "default": {}},
+                    "project_code": {"type": "string"}
+                },
+                "required": ["qualified_tool"]
+            }
         }
     ],
     "resources": [
