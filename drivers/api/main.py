@@ -56,8 +56,9 @@ if os.getenv("LOCOMO_ENV") != "production":
     from domains.cortex.bootstrap_router import bootstrap_router
 
 # ── App Initialization ────────────────────────────────────────────────────────
+_env_label = "DEV" if settings.LOCOMO_ENV == "development" else "LIVE"
 app = FastAPI(
-    title="Locomo Cognitive Gateway & MCP Host v12 (Modular DEV)",
+    title=f"Locomo Cognitive Gateway & MCP Host v{settings.OS_VERSION} (Modular {_env_label})",
     version=f"{settings.GATEWAY_VERSION}-dev" if settings.LOCOMO_ENV == "development" else settings.GATEWAY_VERSION,
     description="Cognitive Operating System for AI Coding Agents"
 )
