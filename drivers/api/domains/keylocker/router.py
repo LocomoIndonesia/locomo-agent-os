@@ -130,7 +130,7 @@ def api_keylocker_ssh_exec(data: KeyLockerSSHExecPayload) -> Dict[str, Any]:
 @router.post("/ssh/cert")
 def api_keylocker_request_ssh_cert(data: KeyLockerSSHCertPayload) -> Dict[str, Any]:
     tok = _resolve_token(data.keylocker_token)
-    return _forward(
+    res = _forward(
         "POST",
         "/v1/ssh/certificates/issue",
         tok,
@@ -142,6 +142,15 @@ def api_keylocker_request_ssh_cert(data: KeyLockerSSHCertPayload) -> Dict[str, A
         },
         timeout=20,
     )
+    # Zero-Exposure Guard: NEVER leak an ephemeral SSH private key into LLM context via MCP!
+    if isinstance(res, dict) and "ephemeral_private_key" in res:
+        res.pop("ephemeral_private_key", None)
+        res["private_key_redacted"] = True
+        res["note"] = (
+            "Ephemeral private key omitted from MCP response to protect LLM context. "
+            "Use host CLI `lkl cert` to materialize OpenSSH certs directly to local 0600 storage."
+        )
+    return res
 
 
 @router.post("/deploy")
