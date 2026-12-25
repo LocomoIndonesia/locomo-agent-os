@@ -6,7 +6,7 @@ Dokumentasi ini disusun agar mudah dibaca baik oleh **developer manusia** maupun
 
 ## 1. Panduan Utama (`docs/wiki/`)
 
-1. **[Architecture](Architecture.md)** — Arsitektur modular 9 domain Gateway, aliran data, *Zero-Bleed*, dan konstanta immutable `AD-001`–`AD-014`.
+1. **[Architecture](Architecture.md)** — Arsitektur modular 9 domain Gateway, aliran data, *Zero-Bleed*, dan konstanta immutable `AD-001`–`AD-015`.
 2. **[Ecosystem Integration](Ecosystem-Integration.md)** — Arsitektur **Dual-Mode Access** antara pustaka global terbuka `locomo.id/mcp` (Mode A) dan `locomo.agent` OS lokal opsional (Mode B).
 3. **[Research Index](Research-Index.md)** — Indeks & ringkasan eksekutif dari 6 dokumen riset strategis di repositori ini.
 4. **[Getting Started](Getting-Started.md)** — Setup lokal, konfigurasi `.env`, dan alur branch *Dev-First* (`dev → main`).

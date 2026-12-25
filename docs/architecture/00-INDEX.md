@@ -39,17 +39,18 @@ Dokumen ini adalah **indeks permanen** seluruh rancangan v12. Jangan dihapus. Up
 
 | # | Keputusan | Nilai | Tanggal |
 |---|---|---|---|
-| AD-001 | Embedding Provider | Ollama (qwen2.5:1.5b) | 2026-09-26 |
-| AD-002 | Vector Dimension | 1536 — VECTOR(1536) | 2026-09-26 |
+| AD-001 | Embedding Provider | *(Superseded oleh `AD-015`)* Awalnya Ollama `qwen2.5:1.5b` (tetap 100% lokal Ollama) | 2026-09-26 |
+| AD-002 | Vector Dimension | *(Superseded oleh `AD-015`)* Awalnya `VECTOR(1536)` — dipertahankan sebagai legacy rollback safety net | 2026-09-26 |
 | AD-003 | Shared Ollama antara dev dan live | YA — port 11434 | 2026-09-26 |
-| AD-004 | pgvector dev pakai DB terpisah di container yang sama | locomo_memory_dev (17 tabel aktif) | 2026-09-26 |
+| AD-004 | pgvector dev pakai DB terpisah di container yang sama | `locomo_memory_dev` (31 tabel) vs `locomo_memory` (40 tabel) — PostgreSQL 15.16 + pgvector 0.8.1 | 2026-09-26 |
 | AD-005 | Gateway dev image sama, source .py berbeda | Mount locomo.agent-project/drivers/api (port 8100) | 2026-09-26 |
 | AD-006 | Deployment trigger | Voice dan teks, wajib konfirmasi developer | 2026-09-26 |
 | AD-007 | Container group live | locomo.agent-live (port 8000) | 2026-09-26 |
 | AD-008 | Container group dev | locomo.agent-dev (port 8100) | 2026-09-26 |
-| AD-009 | Master source code path | LocomoIndonesia/locomo-agent-os (repo Git) | 2026-09-26 |
+| AD-009 | Master source code path | LocomoIndonesia/locomo-agent-os (repo Git) | 2026-12-25 |
 | AD-010 | Wake Word Resmi | "Hey, Locomo" | 2026-09-26 |
 | AD-011 | Sesi Audio Live | Two-State (Standby ⇄ Active Live-Stream) | 2026-09-26 |
 | AD-012 | Voice Confirmation Gate | "Ya, setuju" -> Approve, "Batalkan" -> Reject | 2026-09-26 |
 | AD-013 | RAM Management Ollama | On-Demand Check via /api/ps (Natural 5m Unload) | 2026-09-26 |
 | AD-014 | Live Stream Context Architecture | Event Sourcing + Append-Only Stream + Async Episodic Compaction | 2026-09-26 |
+| AD-015 | **Canonical Embedding Model & Dimension** | **Ollama `qwen3-embedding:0.6b` (`/api/embed`), `embedding_v2 VECTOR(1024)` HNSW `vector_cosine_ops` + `hnsw.iterative_scan`, zero pseudo-hashing** | **2026-12-25** |
