@@ -47,7 +47,7 @@ class MigrationRequest(BaseModel):
     project_code: str
     workspace_path: Optional[str] = None
     from_version: Optional[str] = None
-    to_version: str = "12.0"
+    to_version: str = settings.OS_VERSION
     dry_run: bool = False
     force: bool = False
 
@@ -319,14 +319,14 @@ async def verify_migration(request: VersionCheckRequest):
         # 1. cortex.json - check multiple possible locations
         cortex_candidates = [
             ws_path / ".locomo.agent" / "docs" / request.project_code / "cortex.json",
-            Path("/root/.locomo.agent") / "docs" / request.project_code / "cortex.json",
+            Path(settings.LOCOMO_HOME) / "docs" / request.project_code / "cortex.json",
         ]
         cortex_found = False
         for cortex_path in cortex_candidates:
             if cortex_path.exists():
                 with open(cortex_path, "r", encoding="utf-8") as f:
                     cortex = json.load(f)
-                if cortex.get("version") == "12.0":
+                if cortex.get("version") == settings.OS_VERSION:
                     checks.append("cortex_version_ok")
                 else:
                     errors.append(f"cortex version: {cortex.get('version')}")
@@ -374,7 +374,7 @@ async def verify_migration(request: VersionCheckRequest):
                 resp = requests.get(f"http://localhost:{gateway_port}/memory/cortex?project_code={request.project_code}", timeout=5)
                 if resp.status_code == 200:
                     data = resp.json()
-                    if data.get("version") == "12.0":
+                    if data.get("version") == settings.OS_VERSION:
                         checks.append("gateway_cortex_ok")
                     else:
                         errors.append(f"gateway cortex: {data.get('version')}")
@@ -443,7 +443,7 @@ async def init_project_with_migration(data: ProjectInitWithMigration, request: R
                         project_code=data.project_code,
                         workspace_path=workspace_path,
                         from_version=version_info.detected_version,
-                        to_version="12.0",
+                        to_version=settings.OS_VERSION,
                         dry_run=False,
                         force=False
                     )
@@ -451,7 +451,7 @@ async def init_project_with_migration(data: ProjectInitWithMigration, request: R
                     init_result["migration"] = {
                         "triggered": True,
                         "detected_version": version_info.detected_version,
-                        "target_version": "12.0",
+                        "target_version": settings.OS_VERSION,
                         "status": migration_result["status"],
                         "results": migration_result.get("results")
                     }

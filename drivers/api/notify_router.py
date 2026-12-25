@@ -7,6 +7,8 @@ Fitur:
   - Query daftar notifikasi terkini (/notify/recent)
   - Natural voice summary generation untuk disuarakan oleh iBot Voice Agent (/notify/summary)
 """
+import logging
+logger = logging.getLogger(__name__)
 
 import os
 import json
@@ -41,8 +43,8 @@ async def broadcast_notification_audio(text: str):
                 await ws.send_bytes(audio_bytes)
                 await ws.send_json({"type": "turn_complete", "full_text": clean_text})
                 await ws.send_json({"type": "status", "state": "idle"})
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("ignored %s", _exc)
     except Exception as e:
         print(f"Error broadcasting notif: {e}", flush=True)
 

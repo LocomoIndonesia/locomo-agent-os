@@ -8,6 +8,8 @@ Fitur:
   - Zero-Amnesia Context Injection (Cortex State & Recent Changelog)
   - Ultra-Fast Model Routing (Gemini Flash / OpenRouter / Codex)
 """
+import logging
+logger = logging.getLogger(__name__)
 
 import os
 import io
@@ -20,6 +22,7 @@ import psycopg2
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response
 from pydantic import BaseModel
+from core.config import settings
 
 from intent_extractor import extract_intent_and_execute
 from config_router import get_active_persona_prompt, get_voice_response_settings
@@ -72,8 +75,8 @@ def get_project_context(project_code: str) -> str:
                 context_parts.append(f"Cortex Phase: {phase} (Status: {status})")
                 if cortex.get("active_tasks"):
                     context_parts.append(f"Active Tasks: {', '.join(str(t) for t in cortex['active_tasks'])}")
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("ignored %s", _exc)
 
     if os.path.exists(changelog_path):
         try:
@@ -82,8 +85,8 @@ def get_project_context(project_code: str) -> str:
                 if lines:
                     last_entries = "\n".join(lines[-3:])
                     context_parts.append(f"Recent Work:\n{last_entries}")
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("ignored %s", _exc)
 
     return "\n".join(context_parts)
 
@@ -100,7 +103,7 @@ def resolve_fast_voice_model():
     elif keys.get("opencode_api_key"):
         return "opencode", "muse-spark-1.3-contributor-free"
     else:
-        return "ollama", "qwen2.5:1.5b"
+        return "ollama", settings.DEFAULT_OLLAMA_LLM_MODEL
 
 
 def get_active_stt_model_name() -> str:

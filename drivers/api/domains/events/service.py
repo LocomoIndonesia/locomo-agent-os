@@ -2,6 +2,8 @@
 """
 service.py — Service layer for Live Stream Context Memory & Autonomic Event Bus (v12)
 """
+import logging
+logger = logging.getLogger(__name__)
 import os
 import json
 import time
@@ -96,8 +98,8 @@ def get_active_event_window(project_code: str, limit: int = 20, task_id: Optiona
                         events.append(item)
             if events:
                 return events
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("ignored %s", _exc)
 
     # Fallback to DB
     try:
@@ -161,8 +163,8 @@ def async_compact_task_events(project_code: str, task_id: Optional[str] = None, 
         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         with open(changelog_path, "a", encoding="utf-8") as f:
             f.write(f"- **[{timestamp}] [EpisodicCompactor]** Selesai mengeksekusi rangkaian aksi ({len(events)} events) pada task [{task_id or 'GENERAL'}].\n")
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("ignored %s", _exc)
 
     # 2. Embed via Ollama /api/embed (AD-015: qwen3-embedding:0.6b, 1024-dim)
     try:

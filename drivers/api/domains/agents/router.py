@@ -4,6 +4,7 @@ from pydantic import BaseModel
 from typing import List, Optional, Dict, Any
 from datetime import datetime
 import json
+import logging
 import psycopg2
 from psycopg2.extras import Json
 from core.config import settings
@@ -754,7 +755,11 @@ def _record_project_agent(conn, project_code: str, agent_name: str):
         conn.commit()
         cur.close()
     except Exception as e:
-        print(f"[Record Agent Error] {e}")
+        try:
+            conn.rollback()
+        except Exception as rb_err:
+            logging.getLogger(__name__).debug("rollback failed in _record_project_agent: %s", rb_err)
+        logging.getLogger(__name__).warning("[Record Agent Error] %s: %s", project_code, e)
 
 
 # ── Pilar 1: Project Init & Auto-Folder Generation ─────────────────────────────

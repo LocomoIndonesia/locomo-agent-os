@@ -1,3 +1,5 @@
+import logging
+logger = logging.getLogger(__name__)
 from datetime import datetime, date
 from typing import List, Dict, Any, Optional
 import json
@@ -60,8 +62,8 @@ def create_task(data: Dict[str, Any]) -> Dict[str, Any]:
             task_id=str(task_res.get("id")),
             source_agent=data.get("source_agent", "user")
         )
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("ignored %s", _exc)
 
     return task_res
 
@@ -142,10 +144,10 @@ def update_task(task_id: str, updates: Dict[str, Any]) -> Optional[Dict[str, Any
             try:
                 loop = asyncio.get_running_loop()
                 loop.run_in_executor(None, async_compact_task_events, task_res.get("project_code"), str(task_res.get("id")), 50)
-            except RuntimeError:
-                pass
-    except Exception:
-        pass
+            except RuntimeError as _exc:
+                logger.debug("ignored %s", _exc)
+    except Exception as _exc:
+        logger.debug("ignored %s", _exc)
 
     return task_res
 

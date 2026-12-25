@@ -55,14 +55,14 @@ def release_db_connection(conn):
     if conn is not None:
         try:
             conn.close()
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("ignored %s", _exc)
 
 def close_db_pool():
     global _db_pool
     if _db_pool is not None:
         try:
             _db_pool.closeall()
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("ignored %s", _exc)
         _db_pool = None

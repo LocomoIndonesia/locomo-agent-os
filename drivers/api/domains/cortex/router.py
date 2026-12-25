@@ -17,6 +17,9 @@ from graphify_daemon import build_unified_context_bundle
 from core.config import settings
 from core.identity import resolve_agent_name as _resolve_agent_name
 import hashlib
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def _record_project_agent(conn, project_code: str, agent_name: str):
@@ -32,7 +35,11 @@ def _record_project_agent(conn, project_code: str, agent_name: str):
         conn.commit()
         cur.close()
     except Exception as e:
-        print(f"[Record Agent Error] {e}")
+        try:
+            conn.rollback()
+        except Exception as rb_err:
+            logger.debug("rollback failed in _record_project_agent: %s", rb_err)
+        logger.warning("[Record Agent Error] %s: %s", project_code, e)
 
 
 router = APIRouter(tags=["Cortex"])
@@ -92,7 +99,7 @@ def init_project(data: ProjectInit, request: Request):
     cortex_path = os.path.join(project_docs_dir, "cortex.json")
     if not os.path.exists(cortex_path):
         initial_cortex = {
-            "version": "12.0",
+            "version": settings.OS_VERSION,
             "current_phase": "TRIAGE",
             "active_tasks": [],
             "status": "IDLE",
@@ -286,11 +293,11 @@ def update_cortex_state(data: CortexTransition, request: Request):
         state = read_cortex(settings.LOCOMO_HOME, data.project_code)
     except HTTPException as he:
         if he.status_code == 404:
-            state = {"version": "12.0", "current_phase": "TRIAGE", "status": "IDLE", "active_tasks": []}
+            state = {"version": settings.OS_VERSION, "current_phase": "TRIAGE", "status": "IDLE", "active_tasks": []}
         else:
             raise he
 
-    state["version"] = "12.0"
+    state["version"] = settings.OS_VERSION
     state["current_phase"] = phase
     state["status"] = data.status or state.get("status", "RUNNING")
     if data.active_tasks is not None:
@@ -359,8 +366,8 @@ def get_error_traces(project_code: str, limit: int = 50):
             db_rows.append({"id": str(r[0]), "agent_name": r[1], "message": r[2], "created_at": str(r[3])})
         cur.close()
         conn.close()
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("ignored %s", _exc)
 
     log_lines = []
     error_path = os.path.join(settings.LOCOMO_HOME, "docs", project_code, "error-traces.log")
@@ -368,8 +375,8 @@ def get_error_traces(project_code: str, limit: int = 50):
         try:
             with open(error_path, "r", encoding="utf-8", errors="ignore") as f:
                 log_lines = [line.rstrip("\n") for line in f.readlines()[-limit:]]
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("ignored %s", _exc)
 
     return {
         "status": "success",
@@ -447,8 +454,8 @@ def push_project_graph(project_code: str, data: GraphPushPayload, request: Reque
             payload={"commit_sha": data.commit_sha, "symbol_count": symbol_count, "repo_map_bytes": len(data.repo_map.encode("utf-8"))},
             source_agent=agent_name,
         )
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("ignored %s", _exc)
 
     return {
         "status": "success",
@@ -811,8 +818,8 @@ def api_get_repo_map(data: RepoMapPayload, x_runtime_os: Optional[str] = Header(
             with open(repo_map_path, "r", encoding="utf-8", errors="ignore") as f:
                 content = f.read()
             return {"status": "success", "project_code": data.project_code, "repo_map": content}
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("ignored %s", _exc)
 
     # Generate on-the-fly jika belum ada atau di-force
     conn = get_db_connection(register=False)

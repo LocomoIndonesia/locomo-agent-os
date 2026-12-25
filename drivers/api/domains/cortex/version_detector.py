@@ -11,6 +11,8 @@ Detects project's current Locomo Agent OS version from multiple sources:
 
 Returns version info with confidence score and migration requirement.
 """
+import logging
+logger = logging.getLogger(__name__)
 
 import json
 import os
@@ -64,7 +66,7 @@ class VersionDetector:
     5. Database schema_migrations table - 0.4
     """
     
-    GATEWAY_VERSION = "12.0"
+    GATEWAY_VERSION = settings.OS_VERSION
     
     def __init__(self, locomo_home: Optional[str] = None):
         self.locomo_home = locomo_home or settings.LOCOMO_HOME
@@ -159,8 +161,8 @@ class VersionDetector:
                 return row[0]  # wsl_path preferred
             elif row and row[1]:
                 return row[1]
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("ignored %s", _exc)
         return None
     
     def _detect_from_cortex(self, project_code: str, ws_path: Optional[Path]) -> Optional[VersionSource]:
@@ -210,7 +212,7 @@ class VersionDetector:
                         details={"path": str(cortex_path), "full_cortex": cortex}
                     )
         except Exception as e:
-            pass
+            logger.debug("ignored %s", e)
         return None
     
     def _detect_from_locomo(self, project_code: str, ws_path: Optional[Path]) -> Optional[VersionSource]:
@@ -264,8 +266,8 @@ class VersionDetector:
                         confidence=0.8,
                         details={"gateway_url": gateway_url, "path": str(locomo_path)}
                     )
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("ignored %s", _exc)
         return None
     
     def _detect_from_agents_md(self, project_code: str, ws_path: Optional[Path]) -> Optional[VersionSource]:
@@ -311,8 +313,8 @@ class VersionDetector:
                         confidence=0.6,
                         details={"path": str(agents_path), "matched": "v10"}
                     )
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("ignored %s", _exc)
         return None
     
     def _detect_from_skills(self, project_code: str, ws_path: Optional[Path]) -> Optional[VersionSource]:
@@ -350,8 +352,8 @@ class VersionDetector:
                         confidence=0.5,
                         details={"path": str(skill_path), "matched": "v11"}
                     )
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("ignored %s", _exc)
         return None
     
     def _detect_from_database(self, project_code: str) -> Optional[VersionSource]:
@@ -378,8 +380,8 @@ class VersionDetector:
             
             cur.close()
             conn.close()
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("ignored %s", _exc)
         return None
     
     def _version_compare(self, v1: str, v2: str) -> int:

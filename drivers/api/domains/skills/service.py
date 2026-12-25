@@ -9,6 +9,8 @@ Fungsi:
   4. Bangun intent summary (~150-250 token) untuk embedding efisien via Ollama (qwen3-embedding:0.6b -> 1024 dim, AD-015).
   5. Upsert ke tabel PostgreSQL: wiki_skills & wiki_skill_embeddings (HNSW cosine).
 """
+import logging
+logger = logging.getLogger(__name__)
 
 import os
 import re
@@ -19,9 +21,11 @@ from typing import Dict, Any, List, Optional
 import requests
 import psycopg2
 
-OLLAMA_URL = os.getenv("OLLAMA_URL", "http://ollama-local:11434")
-EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "qwen3-embedding:0.6b")
-EMBEDDING_DIM = int(os.getenv("EMBEDDING_DIM", "1024"))
+from core.config import settings
+
+OLLAMA_URL = settings.OLLAMA_URL
+EMBEDDING_MODEL = settings.EMBEDDING_MODEL
+EMBEDDING_DIM = settings.EMBEDDING_DIM
 
 
 def compute_content_hash(text: str) -> str:
@@ -205,8 +209,8 @@ def ingest_skills_from_library(
                 m_json = json.load(mf)
                 for item in m_json.get("skills", []):
                     manifest_data[item.get("slug")] = item
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("ignored %s", _exc)
 
     # Scan seluruh direktori di library_path
     for entry in sorted(os.listdir(library_path)):

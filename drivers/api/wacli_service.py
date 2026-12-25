@@ -12,15 +12,19 @@ import os
 import json
 import subprocess
 import psycopg2
+import logging
 from typing import Dict, Any, List, Optional, Tuple
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
+from core.config import settings
+
+logger = logging.getLogger(__name__)
 
 wacli_router = APIRouter(prefix="/whatsapp", tags=["WhatsApp (wacli)"])
 
 _HOME = os.path.expanduser("~")
 WACLI_PATHS = [
-    "/root/.locomo.agent/bin/wacli",
+    os.path.join(settings.LOCOMO_HOME, "bin", "wacli"),
     os.path.join(_HOME, ".locomo.agent", "bin", "wacli"),
     os.path.join(_HOME, "go", "bin", "wacli"),
     "/usr/local/bin/wacli",
@@ -99,8 +103,8 @@ def send_whatsapp_message(payload: WASendRequest) -> WASendResponse:
     try:
         data = json.loads(stdout)
         msg_id = data.get("id") or data.get("message_id")
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("ignored %s", _exc)
 
     # Log metadata ke notification_log dengan aman (Privacy-first: log hanya ringkasan/metadata)
     try:

@@ -15,8 +15,9 @@ import json
 import time
 from typing import Dict, Any, Optional, List, Tuple
 import requests
+from core.config import settings
 
-DEFAULT_OLLAMA_URL = os.getenv("OLLAMA_URL", "http://ollama-local:11434")
+DEFAULT_OLLAMA_URL = settings.OLLAMA_URL
 
 def parse_key_file(possible_paths: List[str]) -> Dict[str, str]:
     """Membaca key file (seperti api-model-ai.key.txt) dari berbagai kemungkinan lokasi."""
@@ -71,9 +72,9 @@ def get_api_keys() -> Dict[str, str]:
     candidate_paths = [
         p for p in [
             env_key_file,
-            "/root/.locomo.agent/api-model-ai.key.txt",
+            os.path.join(settings.LOCOMO_HOME, "api-model-ai.key.txt"),
             "/app/api-model-ai.key.txt",
-            "/root/.locomo.agent/../api-model-ai.key.txt",
+            os.path.join(settings.LOCOMO_HOME, "..", "api-model-ai.key.txt"),
             "/workspace/api-model-ai.key.txt",
             os.path.join(os.getcwd(), "api-model-ai.key.txt"),
             os.path.join(home, ".locomo.agent", "api-model-ai.key.txt"),
@@ -95,7 +96,7 @@ def resolve_fast_voice_model() -> Tuple[str, str]:
     elif keys.get("opencode_api_key"):
         return "opencode", "muse-spark-1.3-contributor-free"
     else:
-        return "ollama", "qwen2.5:1.5b"
+        return "ollama", settings.DEFAULT_OLLAMA_LLM_MODEL
 
 
 
@@ -142,9 +143,9 @@ def get_available_providers() -> Dict[str, Any]:
         "ollama": {
             "configured": True,
             "url": DEFAULT_OLLAMA_URL,
-            "default_model": "qwen2.5:1.5b",
+            "default_model": settings.DEFAULT_OLLAMA_LLM_MODEL,
             "recommended_models": [
-                "qwen2.5:1.5b",
+                settings.DEFAULT_OLLAMA_LLM_MODEL,
                 "llama3.2",
                 "mistral"
             ]
@@ -171,7 +172,7 @@ def auto_detect_provider(model_name: Optional[str]) -> Tuple[str, str]:
         elif keys.get("gemini_api_key"):
             return "gemini", "gemini-flash-lite-latest"
         else:
-            return "ollama", "qwen2.5:1.5b"
+            return "ollama", settings.DEFAULT_OLLAMA_LLM_MODEL
 
     model_clean = model_name.strip()
 
@@ -530,14 +531,14 @@ def execute_prompt(
 
         # 3. Coba Gemini Direct
         if target_provider != "gemini" and keys.get("gemini_api_key"):
-            fb_res = call_gemini(prompt, system_prompt, "gemini-1.5-flash", keys["gemini_api_key"], temperature, max_tokens)
+            fb_res = call_gemini(prompt, system_prompt, settings.DEFAULT_GEMINI_MODEL, keys["gemini_api_key"], temperature, max_tokens)
             if fb_res.get("status") == "success":
                 fb_res["fallback_from"] = f"{target_provider}:{target_model}"
                 return fb_res
 
         # 4. Fallback Terakhir: Ollama lokal
         if target_provider != "ollama":
-            fb_res = call_ollama(prompt, system_prompt, "qwen2.5:1.5b", DEFAULT_OLLAMA_URL, temperature)
+            fb_res = call_ollama(prompt, system_prompt, settings.DEFAULT_OLLAMA_LLM_MODEL, DEFAULT_OLLAMA_URL, temperature)
             if fb_res.get("status") == "success":
                 fb_res["fallback_from"] = f"{target_provider}:{target_model}"
                 return fb_res

@@ -16,19 +16,17 @@ from typing import Dict, Any, List, Optional
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from core.config import settings
 from domains.skills.service import ingest_skills_from_library, fetch_embedding_from_ollama
 
 router = APIRouter(prefix="/skills", tags=["WikiSkills"])
 
-DB_URL = os.environ.get(
-    "DATABASE_URL",
-    "postgresql://locomo:locomo_secret@locomo-pgvector-db:5432/locomo_memory_dev"
-)
+DB_URL = settings.DB_URL
 
 
 class IngestPayload(BaseModel):
     library_path: Optional[str] = Field(
-        default="/root/.locomo.agent/skills/library",
+        default_factory=lambda: os.path.join(settings.LOCOMO_HOME, "skills", "library"),
         description="Path ke direktori library skills"
     )
     force_reindex: bool = Field(default=False, description="Paksa re-embed seluruh skill")

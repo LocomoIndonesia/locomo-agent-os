@@ -1,3 +1,5 @@
+import logging
+logger = logging.getLogger(__name__)
 import os
 import json
 import sys
@@ -62,8 +64,8 @@ def parse_python_file(content, rel_path, file_node_id):
                     'target': func_id,
                     'type': 'defines'
                 })
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("ignored %s", _exc)
     return nodes, links
 
 def parse_php_file(content, rel_path, file_node_id):

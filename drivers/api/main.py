@@ -13,6 +13,8 @@ Domain-Driven / Feature-Based Architecture:
   - domains/mcp/      : Dynamic Tool Registry & Streamable HTTP MCP Host Server
   - domains/voice/    : Wyoming/Whisper STT & Edge-TTS Engine
 """
+import logging
+logger = logging.getLogger(__name__)
 import asyncio
 import os
 from typing import Optional
@@ -56,7 +58,7 @@ if os.getenv("LOCOMO_ENV") != "production":
 # ── App Initialization ────────────────────────────────────────────────────────
 app = FastAPI(
     title="Locomo Cognitive Gateway & MCP Host v12 (Modular DEV)",
-    version="12.0.0-dev",
+    version=f"{settings.GATEWAY_VERSION}-dev" if settings.LOCOMO_ENV == "development" else settings.GATEWAY_VERSION,
     description="Cognitive Operating System for AI Coding Agents"
 )
 app.middleware("http")(optional_api_key_middleware)
@@ -87,7 +89,7 @@ def api_health():
     return {
         "status": "ok",
         "service": "locomo.agent-dev" if locomo_env == "development" else "locomo.agent-live",
-        "version": "12.0.0-dev" if locomo_env == "development" else "12.0.0",
+        "version": f"{settings.GATEWAY_VERSION}-dev" if locomo_env == "development" else settings.GATEWAY_VERSION,
         "env": locomo_env,
         "architecture": "feature-driven-modular-v12"
     }
@@ -106,16 +108,16 @@ def _handle_stale_task(task: dict) -> None:
         if project_code:
             try:
                 append_error(LogPayload(project_code=project_code, message=msg))
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("ignored %s", _exc)
     elif new_status == "STALE":
         next_worker = fallback_chain[0] if fallback_chain else "None"
         msg = f"[WATCHDOG] Task {task_id} ('{label}') STALE (retry #{retry_count}). Fallback worker berikutnya: {next_worker}."
         if project_code:
             try:
                 append_changelog(LogPayload(project_code=project_code, message=msg))
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("ignored %s", _exc)
 
 # ── Startup & Lifecycle Event ─────────────────────────────────────────────────
 @app.on_event("startup")
@@ -138,8 +140,8 @@ async def startup_event():
     ]:
         try:
             cur.execute(f"ALTER TABLE os_projects {col_def};")
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("ignored %s", _exc)
 
     # Verifikasi dimensi embedding kanonis (AD-015: embedding_v2 VECTOR(1024))
     emb_col = settings.EMBEDDING_COLUMN

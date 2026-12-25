@@ -8,6 +8,8 @@ Mengatur aliran konteks ke Worker Agents dengan hierarki cerdas:
 - Zero-Artifact Guarantee: 100% mengabaikan build binaries (bin/obj/dll), dependencies (node_modules/vendor), dan lockfile.
 - Token Budget Guardrail: Menjamin payload prompt di bawah batas aman agar model tidak berhalusinasi.
 """
+import logging
+logger = logging.getLogger(__name__)
 import os
 import json
 from typing import List, Optional, Dict, Any
@@ -55,8 +57,8 @@ def gather_project_context(
                     "active_tasks": cortex.get("active_tasks", [])
                 }
                 context_data["tech_stack"] = cortex.get("tech_stack", {})
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("ignored %s", _exc)
 
     current_phase = context_data["cortex_state"].get("current_phase", "THINK").upper()
 
@@ -66,8 +68,8 @@ def gather_project_context(
         try:
             with open(repo_map_file, "r", encoding="utf-8", errors="ignore") as f:
                 context_data["repo_map_skeleton"] = f.read()
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("ignored %s", _exc)
     elif project_dir and os.path.exists(project_dir):
         # Generate on the fly jika belum ada file cache
         try:

@@ -10,6 +10,7 @@ Kemampuan:
 import os
 import json
 from datetime import datetime
+from core.config import settings
 from typing import Optional, Dict, Any, List
 
 DEFAULT_TOOLS = [
@@ -266,7 +267,7 @@ def sync_tools_to_disk(conn, locomo_home: str) -> None:
     json_path = os.path.join(rom_dir, "tools-registry.json")
     with open(json_path, "w", encoding="utf-8") as f:
         json.dump({
-            "version": "11.0",
+            "version": settings.OS_VERSION,
             "total_tools": len(tools),
             "last_synced": datetime.now().isoformat(),
             "tools": tools

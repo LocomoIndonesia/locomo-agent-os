@@ -1,8 +1,12 @@
+from core.config import settings
+
 MCP_MANIFEST = {
     "schema_version": "v1",
     "name": "locomo-cognitive-gateway",
     "description": "Locomo Agent OS Cognitive Kernel & Memory Server",
-    "version": "11.0.0",
+    "version": settings.GATEWAY_VERSION,
+    "embedding_model": settings.EMBEDDING_MODEL,
+    "embedding_dim": settings.EMBEDDING_DIM,
     "tools": [
         {
             "name": "semantic_ask",
@@ -12,7 +16,7 @@ MCP_MANIFEST = {
                 "properties": {
                     "project_code": {"type": "string"},
                     "prompt": {"type": "string"},
-                    "model": {"type": "string", "description": "Nama model, misal: google/gemini-3.7-flash, gemini-3.6-flash, qwen2.5:1.5b"},
+                    "model": {"type": "string", "description": f"Nama model LLM generatif, misal: google/gemini-3.7-flash, gemini-3.6-flash, {settings.DEFAULT_OLLAMA_LLM_MODEL}"},
                     "provider": {"type": "string", "description": "Provider: openrouter, gemini, nvidia, ollama"}
                 },
                 "required": ["project_code", "prompt"]

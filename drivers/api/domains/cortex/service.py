@@ -17,6 +17,8 @@ Layout path per project:
 Global (project_code == "__global__"):
   LOCOMO_HOME/cortex/cortex-core.json
 """
+import logging
+logger = logging.getLogger(__name__)
 import json
 import os
 import shutil
@@ -126,8 +128,8 @@ def write_cortex_atomic(locomo_home: str, project_code: str, state: dict) -> Non
         for old_backup in all_backups[:-BACKUP_RETENTION]:
             try:
                 old_backup.unlink()
-            except OSError:
-                pass  # non-fatal: backup lama gagal dihapus, lanjut saja
+            except OSError as _exc:
+                logger.debug("ignored %s", _exc)  # non-fatal: backup lama gagal dihapus, lanjut saja
 
     # 3. Atomic write: tmp -> fsync -> rename
     try:
@@ -168,7 +170,7 @@ def list_backups(locomo_home: str, project_code: str) -> list:
                 "timestamp": ts,
                 "path": str(b),
             })
-        except (ValueError, IndexError):
-            pass
+        except (ValueError, IndexError) as _exc:
+            logger.debug("ignored %s", _exc)
 
     return backups

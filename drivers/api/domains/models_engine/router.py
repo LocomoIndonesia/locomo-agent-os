@@ -1,3 +1,4 @@
+from core.config import settings
 from fastapi import APIRouter, HTTPException
 from typing import Optional, Dict, Any
 from datetime import datetime
@@ -48,7 +49,7 @@ def api_test_models():
     results["nvidia"] = res_nv
 
     # 4. Ollama
-    res_ol = execute_prompt(prompt=test_prompt, provider="ollama", model="qwen2.5:1.5b")
+    res_ol = execute_prompt(prompt=test_prompt, provider="ollama", model=settings.DEFAULT_OLLAMA_LLM_MODEL)
     results["ollama"] = res_ol
 
     return {

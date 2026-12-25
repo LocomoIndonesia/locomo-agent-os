@@ -8,6 +8,8 @@ Fungsi Utama:
 3. Mengkompilasi ulang Zero-Body AST Skeleton (repo-map.txt) dan Index Simbol (symbols.json) secara atomik.
 4. Menyajikan Context Bundle terpadu (~600 token) untuk konsumsi instan para Worker Agents.
 """
+import logging
+logger = logging.getLogger(__name__)
 import os
 import sys
 import time
@@ -46,8 +48,8 @@ class ProjectFileScanner:
                     full_p = os.path.join(root, f)
                     try:
                         self.file_snapshots[full_p] = os.path.getmtime(full_p)
-                    except Exception:
-                        pass
+                    except Exception as _exc:
+                        logger.debug("ignored %s", _exc)
 
     def check_for_changes(self) -> bool:
         """Mengembalikan True jika terdeteksi file yang ditambah, diubah, atau dihapus."""
@@ -67,8 +69,8 @@ class ProjectFileScanner:
                         current_files[full_p] = mtime
                         if full_p not in self.file_snapshots or self.file_snapshots[full_p] != mtime:
                             has_changed = True
-                    except Exception:
-                        pass
+                    except Exception as _exc:
+                        logger.debug("ignored %s", _exc)
 
         if len(current_files) != len(self.file_snapshots):
             has_changed = True
@@ -185,8 +187,8 @@ def build_unified_context_bundle(conn, project_code: str, locomo_home: str, task
                 bundle["last_agent"] = cortex.get("last_agent", "unknown")
                 bundle["last_agent_at"] = cortex.get("last_agent_at")
                 bundle["tech_stack"] = cortex.get("tech_stack", {})
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("ignored %s", _exc)
 
     # 2. Ambil Task Aktif dari Database
     if conn:
@@ -208,8 +210,8 @@ def build_unified_context_bundle(conn, project_code: str, locomo_home: str, task
                     "agent": r[4]
                 })
             cur.close()
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("ignored %s", _exc)
 
     # 3. Baca Structural Skeleton
     repo_map_path = os.path.join(project_docs_dir, "repo-map.txt")
@@ -220,8 +222,8 @@ def build_unified_context_bundle(conn, project_code: str, locomo_home: str, task
                 if len(skeleton) > 4000:
                     skeleton = skeleton[:4000] + "\n... [SKELETON TRUNCATED FOR TOKEN EFFICIENCY]"
                 bundle["structural_skeleton"] = skeleton
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("ignored %s", _exc)
 
     # 4. Baca 3 Changelog Terakhir
     changelog_path = os.path.join(project_docs_dir, "changelog.md")
@@ -230,8 +232,8 @@ def build_unified_context_bundle(conn, project_code: str, locomo_home: str, task
             with open(changelog_path, "r", encoding="utf-8", errors="ignore") as f:
                 lines = [l.strip() for l in f.readlines() if l.strip().startswith("- **[")]
                 bundle["recent_changelog"] = lines[-3:] if len(lines) >= 3 else lines
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("ignored %s", _exc)
 
     # 5. Baca Recent Event Stream (Live Stream Context)
     bundle["recent_event_stream"] = []
@@ -243,10 +245,10 @@ def build_unified_context_bundle(conn, project_code: str, locomo_home: str, task
                 for l in lines[-10:]:
                     try:
                         bundle["recent_event_stream"].append(json.loads(l))
-                    except Exception:
-                        pass
-        except Exception:
-            pass
+                    except Exception as _exc:
+                        logger.debug("ignored %s", _exc)
+        except Exception as _exc:
+            logger.debug("ignored %s", _exc)
 
     # 6. Dynamic Allowed Tools berdasarkan Tech Stack
     techs = bundle["tech_stack"]

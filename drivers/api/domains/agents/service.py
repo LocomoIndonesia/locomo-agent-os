@@ -15,10 +15,14 @@ import json
 import asyncio
 import time
 import shlex
+import logging
 from datetime import datetime
 from typing import Optional, Dict, Any, List
 from psycopg2.extras import Json
+from core.config import settings
 from utils.path_resolver import lookup_project_metadata, resolve_runtime_path
+
+logger = logging.getLogger(__name__)
 
 MODEL_TIERS = {
     "tier_1": {
@@ -37,7 +41,7 @@ MODEL_TIERS = {
     },
     "tier_3": {
         "name": "Automation, Notification & Task Utility",
-        "models": ["opencode/nemotron-3.5-lightning-free", "google/gemini-flash-lite", "qwen2.5:1.5b"],
+        "models": ["opencode/nemotron-3.5-lightning-free", "google/gemini-flash-lite", settings.DEFAULT_OLLAMA_LLM_MODEL],
         "default": "opencode/nemotron-3.5-lightning-free",
         "preferred_agents": ["openclaw"],
         "min_complexity": 1
@@ -180,8 +184,8 @@ def init_worker_agents_registry(conn, locomo_home: str) -> None:
     ]:
         try:
             cur.execute(f"ALTER TABLE os_worker_agents {col_def};")
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("ignored %s", _exc)
     conn.commit()
 
     # Bersihkan nama legacy jika ada (misal codex-architect / opencode-reviewer)
@@ -318,14 +322,15 @@ def sync_worker_agents_to_disk(conn, locomo_home: str) -> None:
     json_path = os.path.join(rom_dir, "worker-agents.json")
     with open(json_path, "w", encoding="utf-8") as f:
         json.dump({
-            "version": "11.0",
+            "version": settings.OS_VERSION,
             "total_agents": len(agents),
             "last_synced": datetime.now().isoformat(),
             "agents": agents
         }, f, indent=2)
 
 
-async def check_agent_health(conn, agent_id: str, locomo_home: str = "/root/.locomo.agent") -> Dict[str, Any]:
+async def check_agent_health(conn, agent_id: str, locomo_home: Optional[str] = None) -> Dict[str, Any]:
+    locomo_home = locomo_home or settings.LOCOMO_HOME
     agent_id = agent_id.strip().lower()
     cur = conn.cursor()
     cur.execute("""
@@ -408,7 +413,8 @@ async def check_agent_health(conn, agent_id: str, locomo_home: str = "/root/.loc
     }
 
 
-async def check_all_agents_health(conn, locomo_home: str = "/root/.locomo.agent") -> List[Dict[str, Any]]:
+async def check_all_agents_health(conn, locomo_home: Optional[str] = None) -> List[Dict[str, Any]]:
+    locomo_home = locomo_home or settings.LOCOMO_HOME
     agents = get_all_worker_agents(conn)
     results = []
     for ag in agents:
@@ -490,8 +496,8 @@ def select_agent_for_task(
                 last_dt = datetime.fromisoformat(str(last_used).replace("Z", ""))
                 if (datetime.now() - last_dt).total_seconds() < 180:
                     recency_penalty = 50
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("ignored %s", _exc)
 
         # Skill Bonus: jika ada skill relevan yang cocok dengan domain agen
         skill_bonus = 0
@@ -521,10 +527,11 @@ async def execute_agent_delegation(
     agent_id: str,
     prompt: str,
     project_code: Optional[str] = None,
-    locomo_home: str = "/root/.locomo.agent",
+    locomo_home: Optional[str] = None,
     complexity_score: Optional[int] = None,
     injected_model: Optional[str] = None
 ) -> Dict[str, Any]:
+    locomo_home = locomo_home or settings.LOCOMO_HOME
     agent_id = agent_id.strip().lower()
     cur = conn.cursor()
     cur.execute("""

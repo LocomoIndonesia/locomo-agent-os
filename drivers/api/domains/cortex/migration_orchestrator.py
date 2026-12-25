@@ -5,6 +5,8 @@ migration_orchestrator.py — Atomic Migration Pipeline Orchestrator
 Executes migration steps sequentially with verification gates and rollback capability.
 Each step is atomic and verifiable. Supports dry-run mode.
 """
+import logging
+logger = logging.getLogger(__name__)
 
 import json
 import os
@@ -109,8 +111,8 @@ class MigrationOrchestrator:
             conn.commit()
             cur.close()
             conn.close()
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("ignored %s", _exc)
 
     def migrate(self, context: MigrationContext) -> Dict:
         """
@@ -206,7 +208,7 @@ class MigrationOrchestrator:
         else:
             try:
                 import requests
-                resp = requests.get(f"http://localhost:8000/health", timeout=5)
+                resp = requests.get(f"{settings.GATEWAY_URL}/health", timeout=5)
                 if resp.status_code != 200:
                     return {"passed": False, "error": "Gateway health check failed"}
             except Exception as e:
@@ -273,8 +275,8 @@ class MigrationOrchestrator:
                         "passed": False, 
                         "error": f"Active tasks detected ({count}). Use force=true to override."
                     }
-            except Exception:
-                pass  # Non-fatal
+            except Exception as _exc:
+                logger.debug("ignored %s", _exc)  # Non-fatal
         
         return {"passed": True, "checks": checks}
     
@@ -441,8 +443,8 @@ class MigrationOrchestrator:
                 conn.commit()
             cur.close()
             conn.close()
-        except Exception:
-            pass
+        except Exception as _exc:
+            logger.debug("ignored %s", _exc)
 
         return {"cortex_path": str(canonical_path), "version": "12.0"}
     
@@ -456,7 +458,7 @@ class MigrationOrchestrator:
         else:
             data = {"project_code": context.project_code}
         
-        data["gateway_url"] = "http://localhost:8000"
+        data["gateway_url"] = settings.GATEWAY_URL
         data["ws_url"] = "ws://localhost:8000/voice/stream"
         data["last_updated"] = datetime.now().isoformat()
         
@@ -487,7 +489,7 @@ Setiap kali sesi obrolan baru dimulai di dalam workspace ini, Agen AI (termasuk 
 Agen harus langsung menganggap perintah auto-boot telah dipicu:
 - **Langkah 1: Sinkronisasi Status Kognitif**
   Panggil Gateway API (atau baca ~/.locomo.agent/docs/{project_code}/cortex.json):
-  - Request: GET http://localhost:8000/memory/cortex?project_code={project_code}
+  - Request: GET {settings.GATEWAY_URL}/memory/cortex?project_code={project_code}
   - Baca juga log terakhir di ~/.locomo.agent/docs/{project_code}/changelog.md dan error-traces.log.
 - **Langkah 2: Pelaporan Continuity di Awal Chat**
   Format laporan pembuka:
@@ -510,16 +512,16 @@ Saat mengeksekusi terminal/script, patuhi hierarki bertingkat:
 
 ## 4. Zero-Amnesia Reporting (Mandatory Tracing)
 Setiap kali menyelesaikan task atau menemukan error krusial, laporkan ke Gateway:
-- Catat progres: POST http://localhost:8000/memory/changelog (body: {{"project_code": "{project_code}", "message": "..."}})
-- Catat kendala: POST http://localhost:8000/memory/error (body: {{"project_code": "{project_code}", "message": "..."}})
-- Update fase: POST http://localhost:8000/memory/cortex/transition
+- Catat progres: POST {settings.GATEWAY_URL}/memory/changelog (body: {{"project_code": "{project_code}", "message": "..."}})
+- Catat kendala: POST {settings.GATEWAY_URL}/memory/error (body: {{"project_code": "{project_code}", "message": "..."}})
+- Update fase: POST {settings.GATEWAY_URL}/memory/cortex/transition
 
 ## 5. Architectural Guardrails: Semantic Vector & Local Model Spec (FATAL CONSTANT)
 DILARANG KERAS merubah spesifikasi ini tanpa persetujuan eksplisit Architect/User:
-- **Local Embedding Provider:** Ollama (`http://localhost:11434` / `http://ollama-local:11434`)
-- **Canonical Model (`AD-015`):** `qwen3-embedding:0.6b` (100% lokal, zero-cloud API)
-- **Vector Dimension (`AD-015`):** Tepat `1024` dimensi
-- **Database Column:** `cognitive_memories.embedding_v2 VECTOR(1024)` dengan index HNSW `vector_cosine_ops` (legacy `embedding VECTOR(1536)` dipertahankan selama transisi Blue-Green)
+- **Local Embedding Provider:** Ollama (`http://localhost:11434` / `{settings.OLLAMA_URL}`)
+- **Canonical Model (`AD-015`):** `{settings.EMBEDDING_MODEL}` (100% lokal, zero-cloud API)
+- **Vector Dimension (`AD-015`):** Tepat `{settings.EMBEDDING_DIM}` dimensi
+- **Database Column:** `cognitive_memories.{settings.EMBEDDING_COLUMN} VECTOR({settings.EMBEDDING_DIM})` dengan index HNSW `vector_cosine_ops` (legacy `embedding VECTOR({settings.LEGACY_EMBEDDING_DIM})` dipertahankan selama transisi Blue-Green)
 - **Zero Pseudo-Hashing:** Dilarang mengembalikan hash SHA-256 atau random mock jika model gagal; error wajib di-raise secara eksplisit agar kegagalan terdeteksi.
 """
     
@@ -572,14 +574,14 @@ DILARANG KERAS merubah spesifikasi ini tanpa persetujuan eksplisit Architect/Use
         
         try:
             resp = requests.post(
-                "http://localhost:8000/skills/register",
+                f"{settings.GATEWAY_URL}/skills/register",
                 json=skill_data,
                 timeout=10
             )
             if resp.status_code not in (200, 201):
                 # Try PUT for update
                 resp = requests.put(
-                    "http://localhost:8000/skills/locomo-agent-os",
+                    f"{settings.GATEWAY_URL}/skills/locomo-agent-os",
                     json=skill_data,
                     timeout=10
                 )
@@ -664,7 +666,7 @@ DILARANG KERAS merubah spesifikasi ini tanpa persetujuan eksplisit Architect/Use
         else:
             try:
                 import requests
-                resp = requests.get(f"http://localhost:8000/memory/cortex?project_code={context.project_code}", timeout=5)
+                resp = requests.get(f"{settings.GATEWAY_URL}/memory/cortex?project_code={context.project_code}", timeout=5)
                 if resp.status_code == 200:
                     data = resp.json()
                     if data.get("version") == "12.0":
@@ -682,13 +684,13 @@ DILARANG KERAS merubah spesifikasi ini tanpa persetujuan eksplisit Architect/Use
         else:
             try:
                 import requests
-                resp = requests.get("http://localhost:8000/skills/locomo-agent-os", timeout=5)
+                resp = requests.get(f"{settings.GATEWAY_URL}/skills/locomo-agent-os", timeout=5)
                 if resp.status_code == 200:
                     data = resp.json()
                     if data.get("version") == "12.0":
                         checks.append("skill_registered")
-            except Exception:
-                pass  # Non-fatal
+            except Exception as _exc:
+                logger.debug("ignored %s", _exc)  # Non-fatal
         
         if errors and not context.force:
             raise RuntimeError(f"Post-verification failed: {'; '.join(errors)}")
@@ -747,8 +749,8 @@ DILARANG KERAS merubah spesifikasi ini tanpa persetujuan eksplisit Architect/Use
                 conn.commit()
                 cur.close()
                 conn.close()
-            except Exception:
-                pass
+            except Exception as _exc:
+                logger.debug("ignored %s", _exc)
 
         # Log rollback
         _log_migration_step(context, "rollback", "ROLLBACK", "COMPLETED",
@@ -768,8 +770,8 @@ def _log_migration_step(context: MigrationContext, component: str, action: str,
         conn.commit()
         cur.close()
         conn.close()
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("ignored %s", _exc)
 
 
 def run_migration(project_code: str, workspace_path: str, from_version: str, 

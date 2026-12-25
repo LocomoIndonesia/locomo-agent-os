@@ -19,7 +19,11 @@ import asyncio
 from pathlib import Path
 from typing import Optional, Dict, Any, List, Tuple, AsyncGenerator
 
+import logging
 import numpy as np
+from core.config import settings
+
+logger = logging.getLogger(__name__)
 
 # ── Lazy imports: loaded on first use agar gateway tidak crash jika belum terinstall ──
 def _import_av():
@@ -47,16 +51,14 @@ def _import_wyoming():
 
 # ── Konfigurasi Model & Path ───────────────────────────────────────────────────
 _HOME = os.path.expanduser("~")
-LOCOMO_HOME = os.getenv("LOCOMO_HOME", "/root/.locomo.agent")
+LOCOMO_HOME = settings.LOCOMO_HOME
 DEFAULT_STT_PATHS = [
     # ── Prioritas 1: stt-small (lebih akurat) ─────────────────────────────
     os.path.join(_HOME, ".piper-tts", "stt-small"),
-    "/root/.piper-tts/stt-small",
     os.path.join(LOCOMO_HOME, "models", "stt-small"),
     os.path.join(_HOME, ".locomo.agent", "models", "stt-small"),
     # ── Prioritas 2: stt-tiny (fallback) ──────────────────────────────────
     os.path.join(_HOME, ".piper-tts", "stt-tiny"),
-    "/root/.piper-tts/stt-tiny",
     os.path.join(LOCOMO_HOME, "models", "stt-tiny"),
     os.path.join(_HOME, ".locomo.agent", "models", "stt-tiny"),
     "tiny"  # auto-download dari HuggingFace jika tidak ada sama sekali
@@ -215,8 +217,8 @@ def mp3_bytes_to_wav_bytes(mp3_bytes: bytes, target_sr: int = 44100) -> bytes:
     try:
         for f in resampler.resample(None):
             chunks.append(bytes(f.planes[0]))
-    except Exception:
-        pass
+    except Exception as _exc:
+        logger.debug("ignored %s", _exc)
     inp.close()
 
     pcm = np.frombuffer(b"".join(chunks), dtype=np.int16)

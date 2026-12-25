@@ -390,35 +390,35 @@ END;
 $$ language 'plpgsql';
 
 -- Apply triggers
-DROP TRIGGER IF UPDATE updated_at ON os_projects;
+DROP TRIGGER IF EXISTS update_os_projects_updated_at ON os_projects;
 CREATE TRIGGER update_os_projects_updated_at BEFORE UPDATE ON os_projects
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
-DROP TRIGGER IF UPDATE updated_at ON cortex_state;
+DROP TRIGGER IF EXISTS update_cortex_state_updated_at ON cortex_state;
 CREATE TRIGGER update_cortex_state_updated_at BEFORE UPDATE ON cortex_state
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
-DROP TRIGGER IF UPDATE updated_at ON agent_personas;
+DROP TRIGGER IF EXISTS update_agent_personas_updated_at ON agent_personas;
 CREATE TRIGGER update_agent_personas_updated_at BEFORE UPDATE ON agent_personas
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
-DROP TRIGGER IF UPDATE updated_at ON task_registry;
+DROP TRIGGER IF EXISTS update_task_registry_updated_at ON task_registry;
 CREATE TRIGGER update_task_registry_updated_at BEFORE UPDATE ON task_registry
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
-DROP TRIGGER IF UPDATE updated_at ON worker_agents;
+DROP TRIGGER IF EXISTS update_worker_agents_updated_at ON worker_agents;
 CREATE TRIGGER update_worker_agents_updated_at BEFORE UPDATE ON worker_agents
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
-DROP TRIGGER IF UPDATE updated_at ON global_agent_configs;
+DROP TRIGGER IF EXISTS update_global_agent_configs_updated_at ON global_agent_configs;
 CREATE TRIGGER update_global_agent_configs_updated_at BEFORE UPDATE ON global_agent_configs
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
-DROP TRIGGER IF UPDATE updated_at ON skills_registry;
+DROP TRIGGER IF EXISTS update_skills_registry_updated_at ON skills_registry;
 CREATE TRIGGER update_skills_registry_updated_at BEFORE UPDATE ON skills_registry
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
-DROP TRIGGER IF UPDATE updated_at ON capabilities_registry;
+DROP TRIGGER IF EXISTS update_capabilities_registry_updated_at ON capabilities_registry;
 CREATE TRIGGER update_capabilities_registry_updated_at BEFORE UPDATE ON capabilities_registry
     FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
