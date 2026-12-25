@@ -23,6 +23,7 @@ from fastapi.responses import JSONResponse
 from pgvector.psycopg2 import register_vector
 
 from core.config import settings
+from core.auth import optional_api_key_middleware
 from core.database import get_db_connection, init_db_pool
 from task_watchdog import watchdog_loop
 from graphify_daemon import graphify_daemon_loop
@@ -58,6 +59,7 @@ app = FastAPI(
     version="12.0.0-dev",
     description="Cognitive Operating System for AI Coding Agents"
 )
+app.middleware("http")(optional_api_key_middleware)
 
 # ── Register Domain Routers ───────────────────────────────────────────────────
 app.include_router(voice_router, prefix="/voice", tags=["Voice Engine"])

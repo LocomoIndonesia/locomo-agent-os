@@ -15,29 +15,8 @@ from symbol_lookup import lookup_symbol_in_project
 from generate_repo_map import generate_repo_map
 from graphify_daemon import build_unified_context_bundle
 from core.config import settings
-
-
-def _resolve_agent_name(request: Optional[Request] = None, explicit_name: Optional[str] = None) -> str:
-    if explicit_name and explicit_name.strip():
-        return explicit_name.strip()
-    if request:
-        h_name = request.headers.get("X-Agent-Name") or request.headers.get("X-Agent-Id")
-        if h_name:
-            return h_name.strip()
-        ua = request.headers.get("User-Agent", "").lower()
-        if "opencode" in ua:
-            return "opencode"
-        elif "antigravity" in ua:
-            return "antigravity"
-        elif "cursor" in ua:
-            return "cursor"
-        elif "aider" in ua:
-            return "aider"
-        elif "openclaw" in ua:
-            return "openclaw"
-        elif "hermes" in ua:
-            return "hermes"
-    return "unknown-agent"
+from core.identity import resolve_agent_name as _resolve_agent_name
+import hashlib
 
 
 def _record_project_agent(conn, project_code: str, agent_name: str):
@@ -484,20 +463,46 @@ def store_memory(data: MemoryStore, request: Request):
     meta["agent_name"] = agent_name
     meta["stored_at"] = datetime.now().isoformat()
 
-    embedding = generate_embedding(data.content)
-    embedding = validate_embedding_dim(embedding, "generate_embedding")
+    norm_content = " ".join((data.content or "").split())
+    content_hash = hashlib.sha256(norm_content.encode("utf-8")).hexdigest()
 
     conn = get_db_connection()
     cur = conn.cursor()
-    cur.execute(
-        "INSERT INTO cognitive_memories (project_code, memory_type, content, metadata, embedding) VALUES (%s, %s, %s, %s, %s)",
-        (data.project_code, data.type, data.content, Json(meta), embedding)
-    )
+
+    # Deduplikasi ringan berbasis content_hash (jika kolom tersedia)
+    try:
+        cur.execute("""
+            SELECT id FROM cognitive_memories
+            WHERE project_code = %s AND content_hash = %s
+            LIMIT 1;
+        """, (data.project_code, content_hash))
+        dup = cur.fetchone()
+        if dup:
+            cur.close()
+            conn.close()
+            return {"status": "duplicate_skipped", "id": str(dup[0]), "agent": agent_name, "content_hash": content_hash}
+    except Exception:
+        conn.rollback()
+
+    embedding = generate_embedding(data.content)
+    embedding = validate_embedding_dim(embedding, "generate_embedding")
+
+    try:
+        cur.execute(
+            "INSERT INTO cognitive_memories (project_code, memory_type, content, metadata, embedding, embedding_model, embedding_version, content_hash) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+            (data.project_code, data.type, data.content, Json(meta), embedding, settings.EMBEDDING_MODEL, 1, content_hash)
+        )
+    except Exception:
+        conn.rollback()
+        cur.execute(
+            "INSERT INTO cognitive_memories (project_code, memory_type, content, metadata, embedding) VALUES (%s, %s, %s, %s, %s)",
+            (data.project_code, data.type, data.content, Json(meta), embedding)
+        )
     conn.commit()
     cur.close()
     _record_project_agent(conn, data.project_code, agent_name)
     conn.close()
-    return {"status": "stored", "agent": agent_name}
+    return {"status": "stored", "agent": agent_name, "content_hash": content_hash}
 
 
 class MemoryQuery(BaseModel):

@@ -38,32 +38,16 @@ _request_identity: contextvars.ContextVar[dict] = contextvars.ContextVar(
     "locomo_mcp_request_identity", default={}
 )
 
-_KNOWN_HARNESSES = (
-    "opencode",
-    "antigravity",
-    "cursor",
-    "aider",
-    "openclaw",
-    "hermes",
-    "codex",
-)
+from core.identity import KNOWN_HARNESSES as _KNOWN_HARNESSES, resolve_agent_from_headers
 
 
 def _resolve_mcp_agent_name() -> str:
-    """Resolve coding-harness name from captured transport headers.
-
-    Priority: explicit X-Agent-Name/X-Agent-Id header, then User-Agent substring.
-    Returns "unknown-agent" when nothing matches.
-    """
+    """Resolve coding-harness name from captured transport headers / MCP session."""
     headers = _request_identity.get() or {}
-    explicit = headers.get("x-agent-name") or headers.get("x-agent-id")
-    if explicit and explicit.strip():
-        return explicit.strip()[:64]
-    ua = (headers.get("user-agent") or "").lower()
-    for harness in _KNOWN_HARNESSES:
-        if harness in ua:
-            return harness
-    return "unknown-agent"
+    return resolve_agent_from_headers(
+        headers=headers,
+        session_id=headers.get("mcp-session-id"),
+    )
 
 
 def install_mcp(app, api):
