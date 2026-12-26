@@ -62,3 +62,35 @@ class MemoryQuery(BaseModel):
     query:        str
     top_k:        int = 3
     agent_name:   Optional[str] = None
+
+class MemoryBackfillStartPayload(BaseModel):
+    project_code: Optional[str] = None
+    batch_size:   int = 16
+    max_rows:     int = 100
+    sleep_ms:     int = 50
+    run_async:    bool = True
+    agent_name:   Optional[str] = None
+
+class MemoryResolvePayload(BaseModel):
+    action:       str  # deduplicate | archive | reembed
+    project_code: Optional[str] = None
+    ids:          Optional[List[str]] = None
+    reason:       str = "MANUAL"
+    note:         Optional[str] = None
+    max_rows:     int = 200
+    agent_name:   Optional[str] = None
+
+class MemoryArchiveRestorePayload(BaseModel):
+    original_ids: Optional[List[str]] = None
+    batch_id:     Optional[str] = None
+    reembed:      bool = True
+    agent_name:   Optional[str] = None
+
+class CortexRollbackPayload(BaseModel):
+    project_code: str
+    filename:     str
+    agent_name:   Optional[str] = None
+
+class MemoryHnswBuildPayload(BaseModel):
+    m:               int = 16
+    ef_construction: int = 64

@@ -73,6 +73,8 @@ def install_mcp(app, api):
         "resolve_error_trace": ("resolve_error_traces", "ErrorResolvePayload"),
         "query_memory": ("query_memory", "MemoryQuery"),
         "store_memory": ("store_memory", "MemoryStore"),
+        "run_memory_backfill_batch": ("api_memory_backfill_start", "MemoryBackfillStartPayload"),
+        "resolve_memory_entries": ("api_memory_resolve", "MemoryResolvePayload"),
         "resolve_tool_command": ("api_resolve_tool", "ToolResolvePayload"),
         "register_tool": ("api_register_tool", "ToolRegisterPayload"),
         "delegate_to_worker_agent": ("api_delegate_task", "AgentDelegatePayload"),
@@ -85,7 +87,7 @@ def install_mcp(app, api):
         "registry_discover_tools": ("api_discover_tools", "ToolDiscoverPayload"),
         "registry_invoke_tool": ("api_invoke_tool", "ToolInvokePayload"),
     }
-    read_only = {"get_cortex_state", "query_memory", "list_worker_agents", "lookup_symbol", "list_active_tasks", "list_projects", "registry_list_services", "registry_discover_tools"}
+    read_only = {"get_cortex_state", "query_memory", "get_memory_status", "list_worker_agents", "lookup_symbol", "list_active_tasks", "list_projects", "registry_list_services", "registry_discover_tools"}
 
     @server.list_tools()
     async def list_tools():
@@ -122,6 +124,11 @@ def install_mcp(app, api):
             project_path(home, args["project_code"])
         if name == "get_cortex_state":
             fn, positional, kwargs = api["get_cortex_state"], [args["project_code"]], {}
+        elif name == "get_memory_status":
+            fn, positional, kwargs = api["api_memory_status"], [], {
+                "project_code": args.get("project_code"),
+                "top_projects": args.get("top_projects", 50),
+            }
         elif name == "list_worker_agents":
             fn, positional, kwargs = api["api_list_worker_agents"], [], {}
         elif name == "check_worker_agents_health":

@@ -92,49 +92,70 @@ def emit_event(
 def get_active_event_window(project_code: str, limit: int = 20, task_id: Optional[str] = None) -> List[Dict[str, Any]]:
     """
     Mengambil N event terakhir dari live stream untuk dynamic context injection.
-    Membaca dari file live_stream.jsonl jika ada, fallback ke DB.
+    Mendukung `project_code == "__global__"` (agregasi lintas proyek langsung dari DB).
     """
-    docs_dir = os.path.join(settings.LOCOMO_HOME, "docs", project_code)
-    stream_file = os.path.join(docs_dir, "live_stream.jsonl")
+    limit = min(max(int(limit), 1), 200)
+    is_global = project_code == "__global__"
 
-    events = []
-    if os.path.exists(stream_file):
-        try:
-            with open(stream_file, "r", encoding="utf-8", errors="ignore") as f:
-                lines = f.readlines()
-                for line in lines[-limit:]:
-                    line = line.strip()
-                    if line:
-                        item = json.loads(line)
-                        if task_id and item.get("task_id") != task_id:
-                            continue
-                        events.append(item)
-            if events:
-                return events
-        except Exception as _exc:
-            logger.debug("ignored %s", _exc)
+    if not is_global:
+        docs_dir = os.path.join(settings.LOCOMO_HOME, "docs", project_code)
+        stream_file = os.path.join(docs_dir, "live_stream.jsonl")
 
-    # Fallback to DB
+        events = []
+        if os.path.exists(stream_file):
+            try:
+                with open(stream_file, "r", encoding="utf-8", errors="ignore") as f:
+                    lines = f.readlines()
+                    for line in lines[-limit:]:
+                        line = line.strip()
+                        if line:
+                            item = json.loads(line)
+                            if task_id and item.get("task_id") != task_id:
+                                continue
+                            events.append(item)
+                if events:
+                    return events
+            except Exception as _exc:
+                logger.debug("ignored %s", _exc)
+    else:
+        events = []
+
+    # Global query or fallback to DB
     try:
-        conn = get_db_connection(register=False)
-        cur = conn.cursor()
-        if task_id:
-            cur.execute("""
-                SELECT id, project_code, task_id, event_type, action, payload, source_agent, created_at
-                FROM project_event_stream
-                WHERE project_code = %s AND task_id = %s
-                ORDER BY created_at DESC LIMIT %s;
-            """, (project_code, task_id, limit))
-        else:
-            cur.execute("""
-                SELECT id, project_code, task_id, event_type, action, payload, source_agent, created_at
-                FROM project_event_stream
-                WHERE project_code = %s
-                ORDER BY created_at DESC LIMIT %s;
-            """, (project_code, limit))
-        rows = cur.fetchall()
-        cur.close()
-        conn.close()
+        from core.database import db_connection
+        with db_connection(register=False) as conn:
+            cur = conn.cursor()
+            try:
+                if is_global and task_id:
+                    cur.execute("""
+                        SELECT id, project_code, task_id, event_type, action, payload, source_agent, created_at
+                        FROM project_event_stream
+                        WHERE task_id = %s
+                        ORDER BY created_at DESC LIMIT %s;
+                    """, (task_id, limit))
+                elif is_global:
+                    cur.execute("""
+                        SELECT id, project_code, task_id, event_type, action, payload, source_agent, created_at
+                        FROM project_event_stream
+                        ORDER BY created_at DESC LIMIT %s;
+                    """, (limit,))
+                elif task_id:
+                    cur.execute("""
+                        SELECT id, project_code, task_id, event_type, action, payload, source_agent, created_at
+                        FROM project_event_stream
+                        WHERE project_code = %s AND task_id = %s
+                        ORDER BY created_at DESC LIMIT %s;
+                    """, (project_code, task_id, limit))
+                else:
+                    cur.execute("""
+                        SELECT id, project_code, task_id, event_type, action, payload, source_agent, created_at
+                        FROM project_event_stream
+                        WHERE project_code = %s
+                        ORDER BY created_at DESC LIMIT %s;
+                    """, (project_code, limit))
+                rows = cur.fetchall()
+            finally:
+                cur.close()
 
         for r in reversed(rows):
             events.append({
@@ -148,7 +169,7 @@ def get_active_event_window(project_code: str, limit: int = 20, task_id: Optiona
                 "created_at": r[7].isoformat() if hasattr(r[7], "isoformat") else str(r[7])
             })
     except Exception as e:
-        print(f"[Event Bus Error] Gagal membaca event dari DB: {e}")
+        logger.warning("[Event Bus Error] Gagal membaca event dari DB: %s", e)
 
     return events
 

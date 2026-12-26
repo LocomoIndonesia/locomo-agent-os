@@ -13,7 +13,7 @@ from typing import Optional, List, Dict, Any
 from domains.events.models import EventEmitPayload, CompactionPayload, EventStreamItem
 from domains.events.service import emit_event, get_active_event_window, async_compact_task_events
 
-_SAFE_PROJECT_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_. -]{0,63}$")
+_SAFE_PROJECT_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$")
 
 
 def _validate_project_code(code: str) -> str:

@@ -278,6 +278,42 @@ CREATE INDEX IF NOT EXISTS idx_error_traces_project ON error_traces(project_code
 CREATE INDEX IF NOT EXISTS idx_error_traces_project_status ON error_traces(project_code, status, created_at DESC);
 
 -- ============================================================================
+-- COGNITIVE MEMORIES ARCHIVE TABLE (Soft-Delete & Rollback-Safe Resolution)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS cognitive_memories_archive (
+    archive_id          BIGSERIAL PRIMARY KEY,
+    original_id         UUID NOT NULL,
+    project_code        VARCHAR(100) NOT NULL,
+    memory_type         VARCHAR(50),
+    content             TEXT,
+    metadata            JSONB,
+    content_hash        VARCHAR(64),
+    embedding_model     TEXT,
+    embedding_v2_model  VARCHAR(100),
+    embedding_version   INTEGER,
+    original_created_at TIMESTAMP,
+    archive_reason      VARCHAR(30) NOT NULL,  -- DEDUP | NOISE | MANUAL
+    archive_note        TEXT,
+    archived_by         VARCHAR(100) NOT NULL,
+    restore_batch_id    VARCHAR(64) NOT NULL,
+    archived_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='cognitive_memories_archive' AND column_name='original_created_at') THEN
+        ALTER TABLE cognitive_memories_archive ADD COLUMN original_created_at TIMESTAMP;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='cognitive_memories_archive' AND column_name='embedding_model') THEN
+        ALTER TABLE cognitive_memories_archive ADD COLUMN embedding_model TEXT;
+    END IF;
+END $$;
+
+CREATE INDEX IF NOT EXISTS idx_mem_archive_project ON cognitive_memories_archive(project_code, archived_at DESC);
+CREATE INDEX IF NOT EXISTS idx_mem_archive_batch ON cognitive_memories_archive(restore_batch_id);
+CREATE INDEX IF NOT EXISTS idx_mem_archive_original ON cognitive_memories_archive(original_id);
+
+-- ============================================================================
 -- VOICE TRACING TABLE (Telemetry)
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS voice_tracing_logs (

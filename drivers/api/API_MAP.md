@@ -10,7 +10,7 @@ Dokumen ini dihasilkan secara otomatis sebagai **Single Source of Truth** peta A
 - [Agent Capabilities Hub](#agent-capabilities-hub) (2 endpoints)
 - [Agents & Tasks](#agents--tasks) (19 endpoints)
 - [Bootstrap & Version Sync](#bootstrap--version-sync) (5 endpoints)
-- [Cortex & Memory](#cortex--memory) (20 endpoints)
+- [Cortex & Memory](#cortex--memory) (31 endpoints)
 - [Event Bus & Live Stream Context](#event-bus--live-stream-context) (4 endpoints)
 - [Global Config](#global-config) (4 endpoints)
 - [Model Engine](#model-engine) (4 endpoints)
@@ -599,6 +599,75 @@ Tidak melakukan fallback ke provider berbayar (OpenRouter/Gemini Cloud).
 
 ---
 
+### `GET` `/memory/archive`
+
+List Soft-Deleted Rows in cognitive_memories_archive
+
+**Parameters:**
+
+| Parameter | In | Type | Required | Description |
+|:---|:---:|:---:|:---:|:---|
+| `project_code` | `query` | `any` | No | - |
+| `batch_id` | `query` | `any` | No | - |
+| `limit` | `query` | `integer` | No | - |
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `POST` `/memory/archive/restore`
+
+Restore Archived Memories Back to cognitive_memories
+
+**Request Body (`application/json`):**
+
+- Payload Model: `MemoryArchiveRestorePayload`
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `POST` `/memory/backfill/cancel`
+
+Gracefully Cancel Running embedding_v2 Backfill Worker
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+
+---
+
+### `POST` `/memory/backfill/start`
+
+Start Resumable Single-Flight embedding_v2 Backfill Batch
+
+**Request Body (`application/json`):**
+
+- Payload Model: `MemoryBackfillStartPayload`
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `GET` `/memory/backfill/status`
+
+Get Live embedding_v2 Backfill Worker Status
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+
+---
+
 ### `POST` `/memory/changelog`
 
 Append Changelog
@@ -606,6 +675,24 @@ Append Changelog
 **Request Body (`application/json`):**
 
 - Payload Model: `LogPayload`
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `GET` `/memory/changelog`
+
+Read Structured Changelog Entries for a Project
+
+**Parameters:**
+
+| Parameter | In | Type | Required | Description |
+|:---|:---:|:---:|:---:|:---|
+| `project_code` | `query` | `string` | Yes | - |
+| `limit` | `query` | `integer` | No | - |
 
 **Responses:**
 
@@ -623,6 +710,38 @@ Get Cortex State
 | Parameter | In | Type | Required | Description |
 |:---|:---:|:---:|:---:|:---|
 | `project_code` | `query` | `string` | Yes | - |
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `GET` `/memory/cortex/backups`
+
+List Available cortex.json Backup Snapshots
+
+**Parameters:**
+
+| Parameter | In | Type | Required | Description |
+|:---|:---:|:---:|:---:|:---|
+| `project_code` | `query` | `string` | Yes | - |
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `POST` `/memory/cortex/rollback`
+
+Rollback cortex.json from a Backup Snapshot & Sync DB
+
+**Request Body (`application/json`):**
+
+- Payload Model: `CortexRollbackPayload`
 
 **Responses:**
 
@@ -710,6 +829,20 @@ Tandai error trace sebagai RESOLVED di DB error_traces dan catat penutup di erro
 
 ---
 
+### `POST` `/memory/index/build-hnsw-v2`
+
+Build HNSW Index on embedding_v2 (CONCURRENTLY)
+
+**Request Body (`application/json`):**
+
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
 ### `POST` `/memory/query`
 
 Query Memory
@@ -717,6 +850,39 @@ Query Memory
 **Request Body (`application/json`):**
 
 - Payload Model: `MemoryQuery`
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `POST` `/memory/resolve`
+
+Soft-Delete (deduplicate/archive) or Re-Embed Cognitive Memories
+
+**Request Body (`application/json`):**
+
+- Payload Model: `MemoryResolvePayload`
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `GET` `/memory/status`
+
+Cognitive Memory Coverage, Duplicates & HNSW v2 Diagnostics
+
+**Parameters:**
+
+| Parameter | In | Type | Required | Description |
+|:---|:---:|:---:|:---:|:---|
+| `project_code` | `query` | `any` | No | - |
+| `top_projects` | `query` | `integer` | No | - |
 
 **Responses:**
 

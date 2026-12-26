@@ -124,6 +124,47 @@ MCP_MANIFEST = {
             }
         },
         {
+            "name": "get_memory_status",
+            "description": "Memeriksa cakupan embedding_v2 (1024-dim) vs legacy (1536-dim), jumlah duplikat content_hash, status HNSW v2, jumlah arsip, dan progres backfill cognitive_memories",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project_code": {"type": "string"},
+                    "top_projects": {"type": "integer", "default": 50}
+                }
+            }
+        },
+        {
+            "name": "run_memory_backfill_batch",
+            "description": "Memulai satu batch backfill resumable embedding_v2 (1024-dim) pada cognitive_memories dengan single-flight lock",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project_code": {"type": "string"},
+                    "batch_size": {"type": "integer", "default": 16},
+                    "max_rows": {"type": "integer", "default": 64},
+                    "sleep_ms": {"type": "integer", "default": 50},
+                    "run_async": {"type": "boolean", "default": True}
+                }
+            }
+        },
+        {
+            "name": "resolve_memory_entries",
+            "description": "Membersihkan duplikat/noise secara soft-delete ke cognitive_memories_archive (rollback-safe) atau re-embed ke embedding_v2",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "description": "'deduplicate', 'archive', atau 'reembed'"},
+                    "project_code": {"type": "string"},
+                    "ids": {"type": "array", "items": {"type": "string"}},
+                    "reason": {"type": "string", "default": "MANUAL"},
+                    "note": {"type": "string"},
+                    "max_rows": {"type": "integer", "default": 200}
+                },
+                "required": ["action"]
+            }
+        },
+        {
             "name": "resolve_tool_command",
             "description": "Menyelesaikan sintaks pemanggilan kanonis suatu tool untuk runtime OS tertentu (Docker, WSL, Windows)",
             "inputSchema": {

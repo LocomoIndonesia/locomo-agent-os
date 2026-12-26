@@ -6,12 +6,14 @@ from domains.mcp.router import api_register_tool, api_resolve_tool, list_tools
 from domains.cortex.models import (
     ProjectInit, CortexTransition, CortexTaskResolvePayload, LogPayload,
     ErrorResolvePayload, MemoryStore, MemoryQuery,
+    MemoryBackfillStartPayload, MemoryResolvePayload,
     RepoMapPayload, SymbolLookupPayload, ContextBundlePayload
 )
 from domains.cortex.router import (
     get_cortex_state, update_cortex_state, resolve_cortex_task,
     append_changelog, append_error, resolve_error_traces,
     store_memory, query_memory,
+    api_memory_status, api_memory_backfill_start, api_memory_resolve,
     api_get_repo_map, api_lookup_symbols
 )
 
@@ -52,6 +54,9 @@ def build_mcp_api_registry():
         "resolve_error_traces": resolve_error_traces,
         "query_memory": query_memory,
         "store_memory": store_memory,
+        "api_memory_status": api_memory_status,
+        "api_memory_backfill_start": api_memory_backfill_start,
+        "api_memory_resolve": api_memory_resolve,
         "api_get_repo_map": api_get_repo_map,
         "api_lookup_symbols": api_lookup_symbols,
 
@@ -81,6 +86,8 @@ def build_mcp_api_registry():
         "ErrorResolvePayload": ErrorResolvePayload,
         "MemoryQuery": MemoryQuery,
         "MemoryStore": MemoryStore,
+        "MemoryBackfillStartPayload": MemoryBackfillStartPayload,
+        "MemoryResolvePayload": MemoryResolvePayload,
         "RepoMapPayload": RepoMapPayload,
         "SymbolLookupPayload": SymbolLookupPayload,
 

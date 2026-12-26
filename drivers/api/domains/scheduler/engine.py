@@ -170,10 +170,26 @@ def _handler_noop(payload: dict[str, Any], project_code: Optional[str]) -> str:
     return f"noop ok (project={project_code or '_global'})"
 
 
+def _handler_backfill_embedding_v2(payload: dict[str, Any], project_code: Optional[str]) -> str:
+    from domains.cortex.memory_ops import start_backfill
+    res = start_backfill(
+        project_code=payload.get("project_code") or project_code,
+        batch_size=int(payload.get("batch_size", 16)),
+        max_rows=int(payload.get("max_rows", 64)),
+        sleep_ms=int(payload.get("sleep_ms", 100)),
+        actor="scheduler:os.memory.backfill_batch",
+        run_async=False,
+    )
+    if res.get("status") == "FAILED":
+        raise RuntimeError(res.get("last_error") or "backfill failed")
+    return f"backfill status={res['status']} processed={res['processed_rows']}/{res['target_rows']}"
+
+
 INTERNAL_HANDLERS: dict[str, Callable[[dict[str, Any], Optional[str]], str]] = {
     "internal:probe_registry_health": _handler_probe_registry_health,
     "internal:check_registry_drift": _handler_check_registry_drift,
     "internal:compact_events": _handler_compact_events,
+    "internal:backfill_embedding_v2": _handler_backfill_embedding_v2,
     "internal:noop": _handler_noop,
 }
 
@@ -716,6 +732,17 @@ def seed_default_os_jobs() -> None:
             "target_ref": "internal:check_registry_drift",
             "max_retries": 3,
             "is_enabled": True,
+        },
+        {
+            "job_key": "os.memory.backfill_batch",
+            "trigger_type": "interval",
+            "interval_seconds": 1800,
+            "jitter_seconds": 30,
+            "target_type": "internal_handler",
+            "target_ref": "internal:backfill_embedding_v2",
+            "payload_json": {"batch_size": 16, "max_rows": 64, "sleep_ms": 100},
+            "max_retries": 2,
+            "is_enabled": False,
         },
     ]
     for d in defaults:

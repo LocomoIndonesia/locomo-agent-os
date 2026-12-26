@@ -16,6 +16,19 @@ from domains.cortex.service import (
     update_cortex_atomic,
     validate_project_code,
     resolve_project_docs_dir,
+    list_backups,
+)
+from domains.cortex.memory_ops import (
+    get_memory_status,
+    start_backfill,
+    get_backfill_status,
+    cancel_backfill,
+    resolve_memories,
+    list_archived_memories,
+    restore_archived_memories,
+    build_hnsw_v2_index,
+    get_changelog_entries,
+    rollback_cortex_from_backup,
 )
 from utils.path_resolver import lookup_project_metadata, resolve_runtime_path
 from symbol_lookup import lookup_symbol_in_project
@@ -840,6 +853,102 @@ def query_memory(data: MemoryQuery, request: Request):
 
     results = [{"content": r[0], "metadata": r[1], "score": float(r[2])} for r in rows]
     return {"status": "success", "data": results, "agent": agent_name, "embedding_mode": mode}
+
+
+# ── Cognitive Memory Operations & Backfill Control (Tahap 1 locomo.vision) ────
+@router.get("/memory/status", summary="Cognitive Memory Coverage, Duplicates & HNSW v2 Diagnostics")
+def api_memory_status(project_code: Optional[str] = None, top_projects: int = 50):
+    return get_memory_status(project_code=project_code, top_projects=top_projects)
+
+
+@router.post("/memory/backfill/start", summary="Start Resumable Single-Flight embedding_v2 Backfill Batch")
+def api_memory_backfill_start(data: MemoryBackfillStartPayload, request: Request):
+    agent_name = _resolve_agent_name(request, data.agent_name)
+    return start_backfill(
+        project_code=data.project_code,
+        batch_size=data.batch_size,
+        max_rows=data.max_rows,
+        sleep_ms=data.sleep_ms,
+        actor=agent_name,
+        run_async=data.run_async,
+    )
+
+
+@router.get("/memory/backfill/status", summary="Get Live embedding_v2 Backfill Worker Status")
+def api_memory_backfill_status():
+    return {"status": "ok", "backfill": get_backfill_status()}
+
+
+@router.post("/memory/backfill/cancel", summary="Gracefully Cancel Running embedding_v2 Backfill Worker")
+def api_memory_backfill_cancel():
+    return cancel_backfill()
+
+
+@router.post("/memory/resolve", summary="Soft-Delete (deduplicate/archive) or Re-Embed Cognitive Memories")
+def api_memory_resolve(data: MemoryResolvePayload, request: Request):
+    agent_name = _resolve_agent_name(request, data.agent_name)
+    return resolve_memories(
+        action=data.action,
+        project_code=data.project_code,
+        ids=data.ids,
+        reason=data.reason,
+        note=data.note,
+        max_rows=data.max_rows,
+        actor=agent_name,
+    )
+
+
+@router.get("/memory/archive", summary="List Soft-Deleted Rows in cognitive_memories_archive")
+def api_memory_archive_list(
+    project_code: Optional[str] = None,
+    batch_id: Optional[str] = None,
+    limit: int = 50,
+):
+    return list_archived_memories(project_code=project_code, batch_id=batch_id, limit=limit)
+
+
+@router.post("/memory/archive/restore", summary="Restore Archived Memories Back to cognitive_memories")
+def api_memory_archive_restore(data: MemoryArchiveRestorePayload, request: Request):
+    agent_name = _resolve_agent_name(request, data.agent_name)
+    return restore_archived_memories(
+        original_ids=data.original_ids,
+        batch_id=data.batch_id,
+        reembed=data.reembed,
+        actor=agent_name,
+    )
+
+
+@router.post("/memory/index/build-hnsw-v2", summary="Build HNSW Index on embedding_v2 (CONCURRENTLY)")
+def api_memory_build_hnsw_v2(data: Optional[MemoryHnswBuildPayload] = None):
+    payload = data or MemoryHnswBuildPayload()
+    return build_hnsw_v2_index(m=payload.m, ef_construction=payload.ef_construction)
+
+
+@router.get("/memory/changelog", summary="Read Structured Changelog Entries for a Project")
+def api_get_changelog(project_code: str, limit: int = 50):
+    return get_changelog_entries(project_code=project_code, limit=limit)
+
+
+@router.get("/memory/cortex/backups", summary="List Available cortex.json Backup Snapshots")
+def api_list_cortex_backups(project_code: str):
+    safe_code = validate_project_code(project_code, allow_global=True)
+    backups = list_backups(settings.LOCOMO_HOME, safe_code)
+    return {"status": "success", "project_code": safe_code, "count": len(backups), "backups": backups}
+
+
+@router.post("/memory/cortex/rollback", summary="Rollback cortex.json from a Backup Snapshot & Sync DB")
+def api_rollback_cortex(data: CortexRollbackPayload, request: Request):
+    agent_name = _resolve_agent_name(request, data.agent_name)
+    res = rollback_cortex_from_backup(
+        locomo_home=settings.LOCOMO_HOME,
+        project_code=data.project_code,
+        filename=data.filename,
+        actor=agent_name,
+    )
+    with db_connection(register=False) as conn:
+        _sync_cortex_state_db(conn, res["project_code"], res["cortex"], agent_name)
+        _record_project_agent(conn, res["project_code"], agent_name)
+    return res
 
 
 # ── WebSocket Bridge ────────────────────────────────────────────────────────────

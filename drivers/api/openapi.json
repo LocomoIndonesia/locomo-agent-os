@@ -1291,15 +1291,64 @@
         "summary": "Append Changelog",
         "operationId": "append_changelog_memory_changelog_post",
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/LogPayload"
               }
             }
-          },
-          "required": true
+          }
         },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Cortex & Memory",
+          "Cortex"
+        ],
+        "summary": "Read Structured Changelog Entries for a Project",
+        "operationId": "api_get_changelog_memory_changelog_get",
+        "parameters": [
+          {
+            "name": "project_code",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Code"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -1574,6 +1623,426 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/MemoryQuery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/memory/status": {
+      "get": {
+        "tags": [
+          "Cortex & Memory",
+          "Cortex"
+        ],
+        "summary": "Cognitive Memory Coverage, Duplicates & HNSW v2 Diagnostics",
+        "operationId": "api_memory_status_memory_status_get",
+        "parameters": [
+          {
+            "name": "project_code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Code"
+            }
+          },
+          {
+            "name": "top_projects",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "title": "Top Projects"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/memory/backfill/start": {
+      "post": {
+        "tags": [
+          "Cortex & Memory",
+          "Cortex"
+        ],
+        "summary": "Start Resumable Single-Flight embedding_v2 Backfill Batch",
+        "operationId": "api_memory_backfill_start_memory_backfill_start_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryBackfillStartPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/memory/backfill/status": {
+      "get": {
+        "tags": [
+          "Cortex & Memory",
+          "Cortex"
+        ],
+        "summary": "Get Live embedding_v2 Backfill Worker Status",
+        "operationId": "api_memory_backfill_status_memory_backfill_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/memory/backfill/cancel": {
+      "post": {
+        "tags": [
+          "Cortex & Memory",
+          "Cortex"
+        ],
+        "summary": "Gracefully Cancel Running embedding_v2 Backfill Worker",
+        "operationId": "api_memory_backfill_cancel_memory_backfill_cancel_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/memory/resolve": {
+      "post": {
+        "tags": [
+          "Cortex & Memory",
+          "Cortex"
+        ],
+        "summary": "Soft-Delete (deduplicate/archive) or Re-Embed Cognitive Memories",
+        "operationId": "api_memory_resolve_memory_resolve_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryResolvePayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/memory/archive": {
+      "get": {
+        "tags": [
+          "Cortex & Memory",
+          "Cortex"
+        ],
+        "summary": "List Soft-Deleted Rows in cognitive_memories_archive",
+        "operationId": "api_memory_archive_list_memory_archive_get",
+        "parameters": [
+          {
+            "name": "project_code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Code"
+            }
+          },
+          {
+            "name": "batch_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Batch Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/memory/archive/restore": {
+      "post": {
+        "tags": [
+          "Cortex & Memory",
+          "Cortex"
+        ],
+        "summary": "Restore Archived Memories Back to cognitive_memories",
+        "operationId": "api_memory_archive_restore_memory_archive_restore_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryArchiveRestorePayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/memory/index/build-hnsw-v2": {
+      "post": {
+        "tags": [
+          "Cortex & Memory",
+          "Cortex"
+        ],
+        "summary": "Build HNSW Index on embedding_v2 (CONCURRENTLY)",
+        "operationId": "api_memory_build_hnsw_v2_memory_index_build_hnsw_v2_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/MemoryHnswBuildPayload"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Data"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/memory/cortex/backups": {
+      "get": {
+        "tags": [
+          "Cortex & Memory",
+          "Cortex"
+        ],
+        "summary": "List Available cortex.json Backup Snapshots",
+        "operationId": "api_list_cortex_backups_memory_cortex_backups_get",
+        "parameters": [
+          {
+            "name": "project_code",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Code"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/memory/cortex/rollback": {
+      "post": {
+        "tags": [
+          "Cortex & Memory",
+          "Cortex"
+        ],
+        "summary": "Rollback cortex.json from a Backup Snapshot & Sync DB",
+        "operationId": "api_rollback_cortex_memory_cortex_rollback_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CortexRollbackPayload"
               }
             }
           },
@@ -5989,6 +6458,35 @@
         ],
         "title": "ContextBundlePayload"
       },
+      "CortexRollbackPayload": {
+        "properties": {
+          "project_code": {
+            "type": "string",
+            "title": "Project Code"
+          },
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "project_code",
+          "filename"
+        ],
+        "title": "CortexRollbackPayload"
+      },
       "CortexTaskResolvePayload": {
         "properties": {
           "project_code": {
@@ -6689,6 +7187,117 @@
         "type": "object",
         "title": "MarkReadRequest"
       },
+      "MemoryArchiveRestorePayload": {
+        "properties": {
+          "original_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Ids"
+          },
+          "batch_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Id"
+          },
+          "reembed": {
+            "type": "boolean",
+            "title": "Reembed",
+            "default": true
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          }
+        },
+        "type": "object",
+        "title": "MemoryArchiveRestorePayload"
+      },
+      "MemoryBackfillStartPayload": {
+        "properties": {
+          "project_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Code"
+          },
+          "batch_size": {
+            "type": "integer",
+            "title": "Batch Size",
+            "default": 16
+          },
+          "max_rows": {
+            "type": "integer",
+            "title": "Max Rows",
+            "default": 100
+          },
+          "sleep_ms": {
+            "type": "integer",
+            "title": "Sleep Ms",
+            "default": 50
+          },
+          "run_async": {
+            "type": "boolean",
+            "title": "Run Async",
+            "default": true
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          }
+        },
+        "type": "object",
+        "title": "MemoryBackfillStartPayload"
+      },
+      "MemoryHnswBuildPayload": {
+        "properties": {
+          "m": {
+            "type": "integer",
+            "title": "M",
+            "default": 16
+          },
+          "ef_construction": {
+            "type": "integer",
+            "title": "Ef Construction",
+            "default": 64
+          }
+        },
+        "type": "object",
+        "title": "MemoryHnswBuildPayload"
+      },
       "MemoryQuery": {
         "properties": {
           "project_code": {
@@ -6722,6 +7331,76 @@
           "query"
         ],
         "title": "MemoryQuery"
+      },
+      "MemoryResolvePayload": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "title": "Action"
+          },
+          "project_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Code"
+          },
+          "ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ids"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "default": "MANUAL"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "max_rows": {
+            "type": "integer",
+            "title": "Max Rows",
+            "default": 200
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "title": "MemoryResolvePayload"
       },
       "MemoryStore": {
         "properties": {
