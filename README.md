@@ -1,8 +1,8 @@
-# Locomo Agent OS (v12)
+# Locomo Agent OS (v12.5)
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 [![Status](https://img.shields.io/badge/Visibility-Public_Open--Source-brightgreen.svg)](https://github.com/LocomoIndonesia/locomo-agent-os)
-[![Version](https://img.shields.io/badge/Architecture-v12.0_Modular-indigo.svg)](docs/architecture/F0-00-agent-os-orchestration.md)
+[![Version](https://img.shields.io/badge/Release-v12.5.0_Control_Plane-indigo.svg)](CHANGELOG.md)
 
 > **Multi-Agent Cognitive Orchestration Platform & Local-First AI Software Factory.**
 > Menghubungkan berbagai agen AI coding (`Antigravity`, `Codex`, `OpenCode`, `OpenClaw`, dll.) dan client desktop/suara (`LocomoVoice`) ke satu *Central Brain* dengan memori semantik lokal, isolasi proyek *Zero-Bleed*, *Live Stream Event Bus*, dan *WikiSkill*.
@@ -35,9 +35,9 @@ Model AI bersifat *interchangeable* — **Harness dan Context Layer adalah aset 
             │       DEV :8100   │   LIVE :8000            │
             │                                             │
             │  cortex · agents · voice · skills · mcp     │
-            │  models_engine · productivity · events      │
-            │  integrations                               │
-            │  Daemons: graphify_daemon · task_watchdog   │
+            │  registry · scheduler · finops · events     │
+            │  models_engine · productivity · integrations│
+            │  Daemons: scheduler · graphify · watchdog   │
             └──────────────────────┬──────────────────────┘
                                    │
               ┌────────────────────┴────────────────────┐
@@ -55,8 +55,8 @@ Model AI bersifat *interchangeable* — **Harness dan Context Layer adalah aset 
 
 | Path | Peran |
 |---|---|
-| `drivers/api/domains/` | 9 modul domain FastAPI Gateway (`cortex`, `agents`, `voice`, `skills`, `mcp`, `models_engine`, `productivity`, `integrations`, `events`) |
-| `drivers/api/core/` | Konfigurasi runtime (`config.py`) dan koneksi PostgreSQL (`database.py`) |
+| `drivers/api/domains/` | Modul domain FastAPI Gateway (`cortex`, `agents`, `voice`, `skills`, `mcp`, `registry`, `scheduler`, `finops`, `models_engine`, `productivity`, `integrations`, `events`, `system_overview`) |
+| `drivers/api/core/` | Konfigurasi SSOT (`config.py`), PostgreSQL (`database.py`), Policy Engine (`policy.py`), Hash-Chained Audit (`audit_chain.py`), DLP (`dlp.py`), dan Auth (`auth.py`) |
 | `drivers/api/utils/` | Path resolver lintas WSL/Windows & ignore rules |
 | `drivers/docker-compose*.yml` | Stack container `LIVE` & `DEV` (menggunakan variabel `.env`, tanpa secret hardcoded) |
 | `clients/LocomoVoice/` | WPF Desktop Companion client (WASAPI Shared, VAD, Wake Word `"Hey, Locomo"`) |
@@ -69,15 +69,16 @@ Model AI bersifat *interchangeable* — **Harness dan Context Layer adalah aset 
 
 ---
 
-## Konstanta Arsitektur v12.5 (`AD-001`–`AD-015`)
+## Konstanta Arsitektur v12.5 (`AD-001`–`AD-018`)
 
 | Komponen | Spesifikasi |
 |---|---|
 | Embedding Provider | Ollama lokal (`http://localhost:11434` / `http://ollama-local:11434`) |
 | Canonical Embedding Model (`AD-015`) | **`qwen3-embedding:0.6b`** (dedicated embedding, ~639 MB — menggantikan `qwen2.5:1.5b` LLM generatif) |
 | Vector Dimension (`AD-015`) | Tepat **`1024`** (`embedding_v2 VECTOR(1024)`, HNSW `vector_cosine_ops`; kolom legacy `1536` dipertahankan selama transisi Blue-Green) |
-| DEV Gateway | Port `8100` / `8101` — DB `locomo_memory_dev` (termasuk endpoint bootstrap) |
-| LIVE Gateway | Port `8000` / `8001` — DB `locomo_memory` (bootstrap endpoints dikecualikan) |
+| OS Control Plane (`AD-018`, `v12.5.0`) | Decoupled Service & MCP Registry (`<slug>__<tool>`), Schema Pinning (`OWASP MCP03`), PG15 `SKIP LOCKED` Scheduler, AI FinOps, HMAC Webhooks, & Audit Chain |
+| DEV Gateway | Port `127.0.0.1:8100` / `8101` — DB `locomo_memory_dev` (termasuk endpoint bootstrap) |
+| LIVE Gateway | Port `127.0.0.1:8000` / `8001` — DB `locomo_memory` (bootstrap endpoints dikecualikan) |
 | Audio / Wake Word | `"Hey, Locomo"` (ONNX lokal), Two-State (`Standby ⇄ Active Live-Stream`) |
 | Fallback Rule | **Zero pseudo-hashing** — kegagalan model wajib me-raise error eksplisit |
 
@@ -105,9 +106,11 @@ curl http://localhost:8000/health
 
 ## Dokumentasi & Arsip Rancangan
 
-### Wiki (`docs/wiki/`)
+### Wiki (`docs/wiki/`) & Release Notes
+- [CHANGELOG.md](CHANGELOG.md) — Catatan perubahan lengkap tiap versi (`v12.5.0`, `v12.0.0`)
 - [Wiki Home](docs/wiki/Home.md) — Indeks utama seluruh dokumentasi
-- [Architecture](docs/wiki/Architecture.md) — 9 domain Gateway, aliran data, *Zero-Bleed*, & `AD-001`–`AD-015`
+- [Control Plane v12.5 (`AD-018`)](docs/wiki/Control-Plane-v12.5.md) — Service & MCP Registry, Scheduler, FinOps, Webhooks, & Security
+- [Architecture](docs/wiki/Architecture.md) — Domain Gateway, aliran data, *Zero-Bleed*, & `AD-001`–`AD-015`
 - [Ecosystem Integration](docs/wiki/Ecosystem-Integration.md) — *Dual-Mode Access*: `locomo.id/mcp` (Mode A terbuka) ↔ `locomo.agent` OS (Mode B opsional)
 - [Research Index](docs/wiki/Research-Index.md) — Ringkasan & peta seluruh 6 riset fundamental
 - [Getting Started](docs/wiki/Getting-Started.md) — Setup lokal, `.env`, dan alur branch `dev → main`

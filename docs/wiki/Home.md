@@ -1,12 +1,13 @@
 # Locomo Agent OS — Wiki
 
-Selamat datang di pusat dokumentasi & arsip rancangan **Locomo Agent OS (`v12`)** (`LocomoIndonesia/locomo-agent-os`, **PUBLIC · Apache-2.0**).
+Selamat datang di pusat dokumentasi & arsip rancangan **Locomo Agent OS (`v12.5`)** (`LocomoIndonesia/locomo-agent-os`, **PUBLIC · Apache-2.0**).
 
 Dokumentasi ini disusun agar mudah dibaca baik oleh **developer manusia** maupun **AI coding agent** yang ingin memahami arsitektur, keputusan desain, dan arah evolusi platform.
 
 ## 1. Panduan Utama (`docs/wiki/`)
 
-1. **[Architecture](Architecture.md)** — Arsitektur modular 9 domain Gateway, aliran data, *Zero-Bleed*, dan konstanta immutable `AD-001`–`AD-015`.
+1. **[Control Plane v12.5 (`AD-018`)](Control-Plane-v12.5.md)** — Universal Service & MCP Registry + Federation, PG15 Job Scheduler, FinOps, Hardened Webhooks, SSE/WS Stream, & Audit Chain.
+2. **[Architecture](Architecture.md)** — Arsitektur modular Gateway, aliran data, *Zero-Bleed*, dan konstanta immutable `AD-001`–`AD-015`.
 2. **[Ecosystem Integration](Ecosystem-Integration.md)** — Arsitektur **Dual-Mode Access** antara pustaka global terbuka `locomo.id/mcp` (Mode A) dan `locomo.agent` OS lokal opsional (Mode B).
 3. **[Research Index](Research-Index.md)** — Indeks & ringkasan eksekutif dari 6 dokumen riset strategis di repositori ini.
 4. **[Getting Started](Getting-Started.md)** — Setup lokal, konfigurasi `.env`, dan alur branch *Dev-First* (`dev → main`).
@@ -26,4 +27,4 @@ Dokumentasi ini disusun agar mudah dibaca baik oleh **developer manusia** maupun
 
 ## 3. Navigasi Cepat Repositori
 
-- [README.md](../../README.md) · [CONTRIBUTING.md](../../CONTRIBUTING.md) · [SECURITY.md](../../SECURITY.md) · [LICENSE](../../LICENSE)
+- [README.md](../../README.md) · [CHANGELOG.md](../../CHANGELOG.md) · [CONTRIBUTING.md](../../CONTRIBUTING.md) · [SECURITY.md](../../SECURITY.md) · [LICENSE](../../LICENSE)
