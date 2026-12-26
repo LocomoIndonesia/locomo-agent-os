@@ -1,18 +1,24 @@
-# Locomo Cognitive Gateway & MCP Host v12 (Modular DEV) — Canonical API Reference Map
+# Locomo Cognitive Gateway & MCP Host v12.5 (Modular DEV) — Canonical API Reference Map
 
-> **Version**: `12.0.0-dev` | **OpenAPI Spec**: `3.1.0` | **Standard**: Locomo Agent OS v12 (Universal Standard)
+> **Version**: `12.5.0-dev` | **OpenAPI Spec**: `3.1.0` | **Standard**: Locomo Agent OS v12.5 (Universal Control Plane)
 > **Deskripsi**: Cognitive Operating System for AI Coding Agents
 
 Dokumen ini dihasilkan secara otomatis sebagai **Single Source of Truth** peta API untuk seluruh agent AI (AntiGravity, Cursor, OpenClaw, dll) dan klien eksternal yang terhubung ke Locomo Gateway.
 
 ## Daftar Domain & Tag Endpoint
 
-- [Agents & Tasks](#agents--tasks) (15 endpoints)
-- [Cortex & Memory](#cortex--memory) (15 endpoints)
-- [Event Bus & Live Stream Context](#event-bus--live-stream-context) (3 endpoints)
+- [Agent Capabilities Hub](#agent-capabilities-hub) (2 endpoints)
+- [Agents & Tasks](#agents--tasks) (19 endpoints)
+- [Bootstrap & Version Sync](#bootstrap--version-sync) (5 endpoints)
+- [Cortex & Memory](#cortex--memory) (18 endpoints)
+- [Event Bus & Live Stream Context](#event-bus--live-stream-context) (4 endpoints)
 - [Global Config](#global-config) (4 endpoints)
 - [Model Engine](#model-engine) (4 endpoints)
 - [Notifications](#notifications) (4 endpoints)
+- [OS AI FinOps & Budgets](#os-ai-finops--budgets) (3 endpoints)
+- [OS Job Scheduler](#os-job-scheduler) (9 endpoints)
+- [OS Service & MCP Registry](#os-service--mcp-registry) (15 endpoints)
+- [OS System Overview](#os-system-overview) (1 endpoints)
 - [Productivity & Task Management](#productivity--task-management) (13 endpoints)
 - [System Health](#system-health) (1 endpoints)
 - [Third-Party Integrations Hub](#third-party-integrations-hub) (7 endpoints)
@@ -20,6 +26,42 @@ Dokumen ini dihasilkan secara otomatis sebagai **Single Source of Truth** peta A
 - [Voice Engine](#voice-engine) (6 endpoints)
 - [WhatsApp Integration](#whatsapp-integration) (3 endpoints)
 - [WikiSkills](#wikiskills) (5 endpoints)
+
+---
+
+## Agent Capabilities Hub
+
+### `GET` `/capabilities`
+
+Mengambil seluruh daftar kapabilitas aktif beserta parameternya dari PostgreSQL.
+
+**Parameters:**
+
+| Parameter | In | Type | Required | Description |
+|:---|:---:|:---:|:---:|:---|
+| `category` | `query` | `any` | No | - |
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `GET` `/capabilities/{capability_key}`
+
+Mengambil satu kapabilitas spesifik berdasarkan kuncinya.
+
+**Parameters:**
+
+| Parameter | In | Type | Required | Description |
+|:---|:---:|:---:|:---:|:---|
+| `capability_key` | `path` | `string` | Yes | - |
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
 
 ---
 
@@ -158,6 +200,33 @@ Api List Projects
 
 ---
 
+### `GET` `/roles`
+
+Daftar seluruh role terstruktur dari skills/roles/.
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+
+---
+
+### `GET` `/roles/{role_id}`
+
+Api Get Role
+
+**Parameters:**
+
+| Parameter | In | Type | Required | Description |
+|:---|:---:|:---:|:---:|:---|
+| `role_id` | `path` | `string` | Yes | - |
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
 ### `GET` `/tasks`
 
 Api List Tasks
@@ -183,6 +252,21 @@ Api Claim Task
 **Request Body (`application/json`):**
 
 - Payload Model: `TaskClaimPayload`
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `POST` `/tasks/claim-next`
+
+Atomic Queue Claim menggunakan PostgreSQL FOR UPDATE SKIP LOCKED + Fencing Token.
+
+**Request Body (`application/json`):**
+
+- Payload Model: `TaskClaimNextPayload`
 
 **Responses:**
 
@@ -236,6 +320,21 @@ Api Report Heartbeat
 
 ---
 
+### `POST` `/tasks/recover`
+
+Agent Substitution: memindahkan task yang worker-nya crash/hang kembali ke STALE tanpa menghapus state task.
+
+**Request Body (`application/json`):**
+
+- Payload Model: `TaskRecoverPayload`
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
 ### `POST` `/tasks/{task_id}/handoff`
 
 Protokol Handoff Antar-Agen v12 (Context Inheritance):
@@ -252,6 +351,92 @@ Protokol Handoff Antar-Agen v12 (Context Inheritance):
 **Request Body (`application/json`):**
 
 - Payload Model: `TaskHandoffPayload`
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+## Bootstrap & Version Sync
+
+### `POST` `/bootstrap/auto-migrate`
+
+Execute full automated migration pipeline.
+
+Runs all migration steps sequentially with verification gates.
+Supports dry-run mode for safe testing.
+
+**Request Body (`application/json`):**
+
+- Payload Model: `MigrationRequest`
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `GET` `/bootstrap/migration-status/{project_code}`
+
+Get migration status for a project.
+
+**Parameters:**
+
+| Parameter | In | Type | Required | Description |
+|:---|:---:|:---:|:---:|:---|
+| `project_code` | `path` | `string` | Yes | - |
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `POST` `/bootstrap/project/init-with-migration`
+
+Enhanced project init that auto-detects version and migrates if needed.
+
+**Request Body (`application/json`):**
+
+- Payload Model: `ProjectInitWithMigration`
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `POST` `/bootstrap/verify`
+
+Run post-migration verification suite on a project.
+
+Checks all components: cortex.json, .locomo, AGENTS.md, gateway, skills.
+
+**Request Body (`application/json`):**
+
+- Payload Model: `VersionCheckRequest`
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `POST` `/bootstrap/version-check`
+
+Detect project's current Locomo Agent OS version and compare with gateway.
+
+Returns version info, confidence score, and migration plan if needed.
+
+**Request Body (`application/json`):**
+
+- Payload Model: `VersionCheckRequest`
 
 **Responses:**
 
@@ -330,6 +515,27 @@ Merangkum Cortex state, Active Tasks, Tech Stack & Allowed Tools, Structural AST
 |:---|:---:|:---:|:---:|:---|
 | `project_code` | `path` | `string` | Yes | - |
 | `task_focus` | `query` | `any` | No | - |
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `POST` `/context/{project_code}/graph`
+
+Menerima hasil AST repo-map.txt + symbols.json dari Host Watcher atau CLI `locomo scan` (Zero Docker Mount).
+
+**Parameters:**
+
+| Parameter | In | Type | Required | Description |
+|:---|:---:|:---:|:---:|:---|
+| `project_code` | `path` | `string` | Yes | - |
+
+**Request Body (`application/json`):**
+
+- Payload Model: `GraphPushPayload`
 
 **Responses:**
 
@@ -440,6 +646,24 @@ Update Cortex State
 
 ---
 
+### `GET` `/memory/error`
+
+Membaca error traces terbaru proyek (DB error_traces + mirror error-traces.log).
+
+**Parameters:**
+
+| Parameter | In | Type | Required | Description |
+|:---|:---:|:---:|:---:|:---|
+| `project_code` | `query` | `string` | Yes | - |
+| `limit` | `query` | `integer` | No | - |
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
 ### `POST` `/memory/error`
 
 Append Error
@@ -518,6 +742,23 @@ Get Project Metadata
 
 ---
 
+### `GET` `/project/tree/{workspace_code}`
+
+Mengembalikan hierarki multi-project (parent workspace + seluruh sub-proyek).
+
+**Parameters:**
+
+| Parameter | In | Type | Required | Description |
+|:---|:---:|:---:|:---:|:---|
+| `workspace_code` | `path` | `string` | Yes | - |
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
 ## Event Bus & Live Stream Context
 
 ### `POST` `/events/compact`
@@ -542,6 +783,25 @@ Emit Telemetry Event to Live Stream Context
 **Request Body (`application/json`):**
 
 - Payload Model: `EventEmitPayload`
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `GET` `/events/sse/{project_code}`
+
+Stream recent/new events as Server-Sent Events (supports `max_events` for bounded tests).
+
+**Parameters:**
+
+| Parameter | In | Type | Required | Description |
+|:---|:---:|:---:|:---:|:---|
+| `project_code` | `path` | `string` | Yes | - |
+| `max_events` | `query` | `integer` | No | - |
+| `poll_seconds` | `query` | `number` | No | - |
 
 **Responses:**
 
@@ -738,6 +998,485 @@ Mengambil daftar notifikasi terbaru dari log.
 ### `GET` `/notify/summary`
 
 Menghasilkan ringkasan kalimat natural untuk dibacakan oleh iBot Voice Agent.
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+
+---
+
+## OS AI FinOps & Budgets
+
+### `GET` `/finops/ledger`
+
+Api Finops Ledger
+
+**Parameters:**
+
+| Parameter | In | Type | Required | Description |
+|:---|:---:|:---:|:---:|:---|
+| `project_code` | `query` | `any` | No | - |
+| `provider` | `query` | `any` | No | - |
+| `limit` | `query` | `integer` | No | - |
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `POST` `/finops/record`
+
+Api Finops Record
+
+**Request Body (`application/json`):**
+
+- Payload Model: `FinOpsRecordPayload`
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `GET` `/finops/summary`
+
+Api Finops Summary
+
+**Parameters:**
+
+| Parameter | In | Type | Required | Description |
+|:---|:---:|:---:|:---:|:---|
+| `project_code` | `query` | `any` | No | - |
+| `days` | `query` | `integer` | No | - |
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+## OS Job Scheduler
+
+### `GET` `/scheduler/jobs`
+
+Api List Jobs
+
+**Parameters:**
+
+| Parameter | In | Type | Required | Description |
+|:---|:---:|:---:|:---:|:---|
+| `project_code` | `query` | `any` | No | - |
+| `enabled_only` | `query` | `boolean` | No | - |
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `POST` `/scheduler/jobs`
+
+Api Create Job
+
+**Request Body (`application/json`):**
+
+- Payload Model: `ScheduledJobCreatePayload`
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `GET` `/scheduler/jobs/{job_key}`
+
+Api Get Job
+
+**Parameters:**
+
+| Parameter | In | Type | Required | Description |
+|:---|:---:|:---:|:---:|:---|
+| `job_key` | `path` | `string` | Yes | - |
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `DELETE` `/scheduler/jobs/{job_key}`
+
+Api Delete Job
+
+**Parameters:**
+
+| Parameter | In | Type | Required | Description |
+|:---|:---:|:---:|:---:|:---|
+| `job_key` | `path` | `string` | Yes | - |
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `POST` `/scheduler/jobs/{job_key}/run`
+
+Api Run Job Now
+
+**Parameters:**
+
+| Parameter | In | Type | Required | Description |
+|:---|:---:|:---:|:---:|:---|
+| `job_key` | `path` | `string` | Yes | - |
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `POST` `/scheduler/jobs/{job_key}/toggle`
+
+Api Toggle Job
+
+**Parameters:**
+
+| Parameter | In | Type | Required | Description |
+|:---|:---:|:---:|:---:|:---|
+| `job_key` | `path` | `string` | Yes | - |
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `GET` `/scheduler/runs`
+
+Api List Runs
+
+**Parameters:**
+
+| Parameter | In | Type | Required | Description |
+|:---|:---:|:---:|:---:|:---|
+| `job_key` | `query` | `any` | No | - |
+| `limit` | `query` | `integer` | No | - |
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `GET` `/scheduler/status`
+
+Api Scheduler Status
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+
+---
+
+### `POST` `/scheduler/trigger-event`
+
+Api Trigger Event Rules
+
+**Request Body (`application/json`):**
+
+- Payload Model: `TriggerEventMatchPayload`
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+## OS Service & MCP Registry
+
+### `GET` `/registry/audit`
+
+Api List Audit
+
+**Parameters:**
+
+| Parameter | In | Type | Required | Description |
+|:---|:---:|:---:|:---:|:---|
+| `limit` | `query` | `integer` | No | - |
+| `project_code` | `query` | `any` | No | - |
+| `action_prefix` | `query` | `any` | No | - |
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `GET` `/registry/audit/verify`
+
+Api Verify Audit
+
+**Parameters:**
+
+| Parameter | In | Type | Required | Description |
+|:---|:---:|:---:|:---:|:---|
+| `limit` | `query` | `integer` | No | - |
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `GET` `/registry/bindings`
+
+Api List Bindings
+
+**Parameters:**
+
+| Parameter | In | Type | Required | Description |
+|:---|:---:|:---:|:---:|:---|
+| `slug` | `query` | `any` | No | - |
+| `project_code` | `query` | `any` | No | - |
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `GET` `/registry/services`
+
+Api List Services
+
+**Parameters:**
+
+| Parameter | In | Type | Required | Description |
+|:---|:---:|:---:|:---:|:---|
+| `service_kind` | `query` | `any` | No | - |
+| `status` | `query` | `any` | No | - |
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `POST` `/registry/services`
+
+Api Register Service
+
+**Request Body (`application/json`):**
+
+- Payload Model: `ServiceRegisterPayload`
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `GET` `/registry/services/{slug}`
+
+Api Get Service
+
+**Parameters:**
+
+| Parameter | In | Type | Required | Description |
+|:---|:---:|:---:|:---:|:---|
+| `slug` | `path` | `string` | Yes | - |
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `PUT` `/registry/services/{slug}`
+
+Api Update Service
+
+**Parameters:**
+
+| Parameter | In | Type | Required | Description |
+|:---|:---:|:---:|:---:|:---|
+| `slug` | `path` | `string` | Yes | - |
+
+**Request Body (`application/json`):**
+
+- Payload Model: `ServiceUpdatePayload`
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `DELETE` `/registry/services/{slug}`
+
+Api Delete Service
+
+**Parameters:**
+
+| Parameter | In | Type | Required | Description |
+|:---|:---:|:---:|:---:|:---|
+| `slug` | `path` | `string` | Yes | - |
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `POST` `/registry/services/{slug}/approve`
+
+Api Approve Service
+
+**Parameters:**
+
+| Parameter | In | Type | Required | Description |
+|:---|:---:|:---:|:---:|:---|
+| `slug` | `path` | `string` | Yes | - |
+
+**Request Body (`application/json`):**
+
+- Payload Model: `ServiceApprovePayload`
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `POST` `/registry/services/{slug}/bindings`
+
+Api Upsert Binding
+
+**Parameters:**
+
+| Parameter | In | Type | Required | Description |
+|:---|:---:|:---:|:---:|:---|
+| `slug` | `path` | `string` | Yes | - |
+
+**Request Body (`application/json`):**
+
+- Payload Model: `BindingUpsertPayload`
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `POST` `/registry/services/{slug}/health`
+
+Api Probe Service Health
+
+**Parameters:**
+
+| Parameter | In | Type | Required | Description |
+|:---|:---:|:---:|:---:|:---|
+| `slug` | `path` | `string` | Yes | - |
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `POST` `/registry/services/{slug}/sync`
+
+Api Sync Service
+
+**Parameters:**
+
+| Parameter | In | Type | Required | Description |
+|:---|:---:|:---:|:---:|:---|
+| `slug` | `path` | `string` | Yes | - |
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `GET` `/registry/tools`
+
+Api List Cached Tools
+
+**Parameters:**
+
+| Parameter | In | Type | Required | Description |
+|:---|:---:|:---:|:---:|:---|
+| `slug` | `query` | `any` | No | - |
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `POST` `/registry/tools/discover`
+
+Api Discover Tools
+
+**Request Body (`application/json`):**
+
+- Payload Model: `ToolDiscoverPayload`
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `POST` `/registry/tools/invoke`
+
+Api Invoke Tool
+
+**Request Body (`application/json`):**
+
+- Payload Model: `ToolInvokePayload`
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+## OS System Overview
+
+### `GET` `/system/overview`
+
+Unified OS Control Plane Snapshot (locomo.vision contract)
 
 **Responses:**
 
@@ -1002,17 +1741,16 @@ Mendaftarkan integrasi layanan pihak ketiga baru (Google Calendar, Outlook, What
 
 ### `POST` `/integrations/webhook/{service_name}`
 
-Titik masuk (Webhook Receiver) untuk event push dari pihak ketiga (GitHub, WhatsApp, Calendar push).
+Hardened Inbound Webhook Receiver (v12.5.0 / AD-018).
+- Verifies HMAC-SHA256 (`X-Hub-Signature-256` or `X-Locomo-Signature-256`) when
+  `LOCOMO_WEBHOOK_SECRET_<SERVICE>` or `LOCOMO_WEBHOOK_SECRET` is configured (fail-closed 401).
+- Scrubs payload with recursive DLP before emitting to Event Bus (which triggers `event_rule` jobs).
 
 **Parameters:**
 
 | Parameter | In | Type | Required | Description |
 |:---|:---:|:---:|:---:|:---|
 | `service_name` | `path` | `string` | Yes | - |
-
-**Request Body (`application/json`):**
-
-- Payload Model: `WebhookInboundPayload`
 
 **Responses:**
 
@@ -1208,11 +1946,18 @@ End-to-End REST: Menerima teks pertanyaan -> LLM Kognitif berkonteks -> Menghasi
 
 ### `GET` `/voice/greeting`
 
-Mengembalikan byte audio sambutan pembuka (MP3/WAV) untuk diputar saat aplikasi boot.
+Mengembalikan byte audio sambutan pembuka dinamis (MP3/WAV) untuk diputar saat aplikasi boot.
+
+**Parameters:**
+
+| Parameter | In | Type | Required | Description |
+|:---|:---:|:---:|:---:|:---|
+| `project_code` | `query` | `string` | No | - |
 
 **Responses:**
 
 - **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
 
 ---
 
@@ -1352,7 +2097,7 @@ Memicu proses ingestion dan embedding semantik seluruh skill dari library.
 
 ### `GET` `/skills/search`
 
-Pencarian semantik berbasis Vektor HNSW (1536-dimensi via Ollama qwen2.5:1.5b).
+Pencarian semantik berbasis Vektor HNSW (AD-015: 1024-dimensi via Ollama qwen3-embedding:0.6b).
 Mengembalikan daftar skill paling relevan untuk diinjeksikan secara selektif (Progressive Disclosure).
 
 **Parameters:**

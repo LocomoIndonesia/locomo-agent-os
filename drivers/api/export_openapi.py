@@ -41,7 +41,7 @@ def generate_openapi_artifacts():
     desc = schema.get('info', {}).get('description', 'Cognitive Operating System API')
     
     md_content.append(f"# {title} — Canonical API Reference Map\n")
-    md_content.append(f"> **Version**: `{version}` | **OpenAPI Spec**: `{spec_ver}` | **Standard**: Locomo Agent OS v12 (Universal Standard)")
+    md_content.append(f"> **Version**: `{version}` | **OpenAPI Spec**: `{spec_ver}` | **Standard**: Locomo Agent OS v12.5 (Universal Control Plane)")
     md_content.append(f"> **Deskripsi**: {desc}\n")
     md_content.append("Dokumen ini dihasilkan secara otomatis sebagai **Single Source of Truth** peta API untuk seluruh agent AI (AntiGravity, Cursor, OpenClaw, dll) dan klien eksternal yang terhubung ke Locomo Gateway.\n")
     

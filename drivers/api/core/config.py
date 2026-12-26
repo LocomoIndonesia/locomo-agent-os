@@ -2,8 +2,8 @@ import os
 
 class Settings:
     # Version & Identity (Single Source of Truth)
-    OS_VERSION: str = os.getenv("LOCOMO_OS_VERSION", "12.0")
-    GATEWAY_VERSION: str = os.getenv("LOCOMO_GATEWAY_VERSION", "12.0.0")
+    OS_VERSION: str = os.getenv("LOCOMO_OS_VERSION", "12.5")
+    GATEWAY_VERSION: str = os.getenv("LOCOMO_GATEWAY_VERSION", "12.5.0")
     # Database
     DB_URL: str = os.getenv("DATABASE_URL", "")
     # Local Embedding Provider & Model (AD-015)

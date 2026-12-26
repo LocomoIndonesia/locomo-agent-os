@@ -101,7 +101,7 @@ def api_health():
         "service": "locomo.agent-dev" if locomo_env == "development" else "locomo.agent-live",
         "version": f"{settings.GATEWAY_VERSION}-dev" if locomo_env == "development" else settings.GATEWAY_VERSION,
         "env": locomo_env,
-        "architecture": "feature-driven-modular-v12"
+        "architecture": f"feature-driven-modular-v{settings.OS_VERSION}"
     }
 
 # ── Background Task Escalation Helper ─────────────────────────────────────────

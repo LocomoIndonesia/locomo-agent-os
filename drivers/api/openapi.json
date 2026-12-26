@@ -1,9 +1,9 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "Locomo Cognitive Gateway & MCP Host v12 (Modular DEV)",
+    "title": "Locomo Cognitive Gateway & MCP Host v12.5 (Modular DEV)",
     "description": "Cognitive Operating System for AI Coding Agents",
-    "version": "12.0.0-dev"
+    "version": "12.5.0-dev"
   },
   "paths": {
     "/voice/traces": {
@@ -74,14 +74,36 @@
           "Voice Engine"
         ],
         "summary": "Voice Greeting",
-        "description": "Mengembalikan byte audio sambutan pembuka (MP3/WAV) untuk diputar saat aplikasi boot.",
+        "description": "Mengembalikan byte audio sambutan pembuka dinamis (MP3/WAV) untuk diputar saat aplikasi boot.",
         "operationId": "voice_greeting_voice_greeting_get",
+        "parameters": [
+          {
+            "name": "project_code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "locomo-factory",
+              "title": "Project Code"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
               }
             }
           }
@@ -192,6 +214,103 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/capabilities": {
+      "get": {
+        "tags": [
+          "Agent Capabilities Hub"
+        ],
+        "summary": "Get All Capabilities",
+        "description": "Mengambil seluruh daftar kapabilitas aktif beserta parameternya dari PostgreSQL.",
+        "operationId": "get_all_capabilities_capabilities_get",
+        "parameters": [
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get All Capabilities Capabilities Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/capabilities/{capability_key}": {
+      "get": {
+        "tags": [
+          "Agent Capabilities Hub"
+        ],
+        "summary": "Get Capability By Key",
+        "description": "Mengambil satu kapabilitas spesifik berdasarkan kuncinya.",
+        "operationId": "get_capability_by_key_capabilities__capability_key__get",
+        "parameters": [
+          {
+            "name": "capability_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Capability Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Capability By Key Capabilities  Capability Key  Get"
+                }
               }
             }
           },
@@ -681,7 +800,7 @@
           "WikiSkills"
         ],
         "summary": "Api Search Skills",
-        "description": "Pencarian semantik berbasis Vektor HNSW (1536-dimensi via Ollama qwen2.5:1.5b).\nMengembalikan daftar skill paling relevan untuk diinjeksikan secara selektif (Progressive Disclosure).",
+        "description": "Pencarian semantik berbasis Vektor HNSW (AD-015: 1024-dimensi via Ollama qwen3-embedding:0.6b).\nMengembalikan daftar skill paling relevan untuk diinjeksikan secara selektif (Progressive Disclosure).",
         "operationId": "api_search_skills_skills_search_get",
         "parameters": [
           {
@@ -941,6 +1060,48 @@
         }
       }
     },
+    "/project/tree/{workspace_code}": {
+      "get": {
+        "tags": [
+          "Cortex & Memory",
+          "Cortex"
+        ],
+        "summary": "Get Project Tree",
+        "description": "Mengembalikan hierarki multi-project (parent workspace + seluruh sub-proyek).",
+        "operationId": "get_project_tree_project_tree__workspace_code__get",
+        "parameters": [
+          {
+            "name": "workspace_code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workspace Code"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/project/metadata": {
       "get": {
         "tags": [
@@ -1121,6 +1282,56 @@
       }
     },
     "/memory/error": {
+      "get": {
+        "tags": [
+          "Cortex & Memory",
+          "Cortex"
+        ],
+        "summary": "Get Error Traces",
+        "description": "Membaca error traces terbaru proyek (DB error_traces + mirror error-traces.log).",
+        "operationId": "get_error_traces_memory_error_get",
+        "parameters": [
+          {
+            "name": "project_code",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Code"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
       "post": {
         "tags": [
           "Cortex & Memory",
@@ -1129,14 +1340,66 @@
         "summary": "Append Error",
         "operationId": "append_error_memory_error_post",
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/LogPayload"
               }
             }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
           },
-          "required": true
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/context/{project_code}/graph": {
+      "post": {
+        "tags": [
+          "Cortex & Memory",
+          "Cortex"
+        ],
+        "summary": "Push Project Graph",
+        "description": "Menerima hasil AST repo-map.txt + symbols.json dari Host Watcher atau CLI `locomo scan` (Zero Docker Mount).",
+        "operationId": "push_project_graph_context__project_code__graph_post",
+        "parameters": [
+          {
+            "name": "project_code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Code"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GraphPushPayload"
+              }
+            }
+          }
         },
         "responses": {
           "200": {
@@ -1662,6 +1925,68 @@
         }
       }
     },
+    "/roles": {
+      "get": {
+        "tags": [
+          "Agents & Tasks",
+          "Agents & Tasks"
+        ],
+        "summary": "Api List Roles",
+        "description": "Daftar seluruh role terstruktur dari skills/roles/.",
+        "operationId": "api_list_roles_roles_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/roles/{role_id}": {
+      "get": {
+        "tags": [
+          "Agents & Tasks",
+          "Agents & Tasks"
+        ],
+        "summary": "Api Get Role",
+        "operationId": "api_get_role_roles__role_id__get",
+        "parameters": [
+          {
+            "name": "role_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Role Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/agents/register": {
       "post": {
         "tags": [
@@ -1783,6 +2108,47 @@
         }
       }
     },
+    "/tasks/claim-next": {
+      "post": {
+        "tags": [
+          "Agents & Tasks",
+          "Agents & Tasks"
+        ],
+        "summary": "Api Claim Next Task",
+        "description": "Atomic Queue Claim menggunakan PostgreSQL FOR UPDATE SKIP LOCKED + Fencing Token.",
+        "operationId": "api_claim_next_task_tasks_claim_next_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskClaimNextPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/tasks/claim": {
       "post": {
         "tags": [
@@ -1836,6 +2202,47 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/TaskHeartbeatPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tasks/recover": {
+      "post": {
+        "tags": [
+          "Agents & Tasks",
+          "Agents & Tasks"
+        ],
+        "summary": "Api Recover Task",
+        "description": "Agent Substitution: memindahkan task yang worker-nya crash/hang kembali ke STALE tanpa menghapus state task.",
+        "operationId": "api_recover_task_tasks_recover_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskRecoverPayload"
               }
             }
           },
@@ -3424,7 +3831,7 @@
           "Third-Party Integrations Hub"
         ],
         "summary": "Api Inbound Webhook",
-        "description": "Titik masuk (Webhook Receiver) untuk event push dari pihak ketiga (GitHub, WhatsApp, Calendar push).",
+        "description": "Hardened Inbound Webhook Receiver (v12.5.0 / AD-018).\n- Verifies HMAC-SHA256 (`X-Hub-Signature-256` or `X-Locomo-Signature-256`) when\n  `LOCOMO_WEBHOOK_SECRET_<SERVICE>` or `LOCOMO_WEBHOOK_SECRET` is configured (fail-closed 401).\n- Scrubs payload with recursive DLP before emitting to Event Bus (which triggers `event_rule` jobs).",
         "operationId": "api_inbound_webhook_integrations_webhook__service_name__post",
         "parameters": [
           {
@@ -3437,16 +3844,6 @@
             }
           }
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/WebhookInboundPayload"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -3586,6 +3983,1556 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/CompactionPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/events/sse/{project_code}": {
+      "get": {
+        "tags": [
+          "Event Bus & Live Stream Context"
+        ],
+        "summary": "Real-Time SSE Event Stream (locomo.vision)",
+        "description": "Stream recent/new events as Server-Sent Events (supports `max_events` for bounded tests).",
+        "operationId": "api_events_sse_events_sse__project_code__get",
+        "parameters": [
+          {
+            "name": "project_code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Code"
+            }
+          },
+          {
+            "name": "max_events",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "title": "Max Events"
+            }
+          },
+          {
+            "name": "poll_seconds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "default": 2.0,
+              "title": "Poll Seconds"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/registry/services": {
+      "get": {
+        "tags": [
+          "OS Service & MCP Registry"
+        ],
+        "summary": "Api List Services",
+        "operationId": "api_list_services_registry_services_get",
+        "parameters": [
+          {
+            "name": "service_kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Service Kind"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "OS Service & MCP Registry"
+        ],
+        "summary": "Api Register Service",
+        "operationId": "api_register_service_registry_services_post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceRegisterPayload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/registry/services/{slug}": {
+      "get": {
+        "tags": [
+          "OS Service & MCP Registry"
+        ],
+        "summary": "Api Get Service",
+        "operationId": "api_get_service_registry_services__slug__get",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "OS Service & MCP Registry"
+        ],
+        "summary": "Api Update Service",
+        "operationId": "api_update_service_registry_services__slug__put",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceUpdatePayload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "OS Service & MCP Registry"
+        ],
+        "summary": "Api Delete Service",
+        "operationId": "api_delete_service_registry_services__slug__delete",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/registry/services/{slug}/sync": {
+      "post": {
+        "tags": [
+          "OS Service & MCP Registry"
+        ],
+        "summary": "Api Sync Service",
+        "operationId": "api_sync_service_registry_services__slug__sync_post",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/registry/services/{slug}/approve": {
+      "post": {
+        "tags": [
+          "OS Service & MCP Registry"
+        ],
+        "summary": "Api Approve Service",
+        "operationId": "api_approve_service_registry_services__slug__approve_post",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceApprovePayload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/registry/services/{slug}/health": {
+      "post": {
+        "tags": [
+          "OS Service & MCP Registry"
+        ],
+        "summary": "Api Probe Service Health",
+        "operationId": "api_probe_service_health_registry_services__slug__health_post",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/registry/services/{slug}/bindings": {
+      "post": {
+        "tags": [
+          "OS Service & MCP Registry"
+        ],
+        "summary": "Api Upsert Binding",
+        "operationId": "api_upsert_binding_registry_services__slug__bindings_post",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Slug"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BindingUpsertPayload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/registry/bindings": {
+      "get": {
+        "tags": [
+          "OS Service & MCP Registry"
+        ],
+        "summary": "Api List Bindings",
+        "operationId": "api_list_bindings_registry_bindings_get",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Slug"
+            }
+          },
+          {
+            "name": "project_code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Code"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/registry/tools": {
+      "get": {
+        "tags": [
+          "OS Service & MCP Registry"
+        ],
+        "summary": "Api List Cached Tools",
+        "operationId": "api_list_cached_tools_registry_tools_get",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Slug"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/registry/tools/discover": {
+      "post": {
+        "tags": [
+          "OS Service & MCP Registry"
+        ],
+        "summary": "Api Discover Tools",
+        "operationId": "api_discover_tools_registry_tools_discover_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToolDiscoverPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/registry/tools/invoke": {
+      "post": {
+        "tags": [
+          "OS Service & MCP Registry"
+        ],
+        "summary": "Api Invoke Tool",
+        "operationId": "api_invoke_tool_registry_tools_invoke_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToolInvokePayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/registry/audit": {
+      "get": {
+        "tags": [
+          "OS Service & MCP Registry"
+        ],
+        "summary": "Api List Audit",
+        "operationId": "api_list_audit_registry_audit_get",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "project_code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Code"
+            }
+          },
+          {
+            "name": "action_prefix",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Action Prefix"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/registry/audit/verify": {
+      "get": {
+        "tags": [
+          "OS Service & MCP Registry"
+        ],
+        "summary": "Api Verify Audit",
+        "operationId": "api_verify_audit_registry_audit_verify_get",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 10000,
+              "minimum": 1,
+              "default": 1000,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/scheduler/status": {
+      "get": {
+        "tags": [
+          "OS Job Scheduler"
+        ],
+        "summary": "Api Scheduler Status",
+        "operationId": "api_scheduler_status_scheduler_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/scheduler/jobs": {
+      "get": {
+        "tags": [
+          "OS Job Scheduler"
+        ],
+        "summary": "Api List Jobs",
+        "operationId": "api_list_jobs_scheduler_jobs_get",
+        "parameters": [
+          {
+            "name": "project_code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Code"
+            }
+          },
+          {
+            "name": "enabled_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Enabled Only"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "OS Job Scheduler"
+        ],
+        "summary": "Api Create Job",
+        "operationId": "api_create_job_scheduler_jobs_post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScheduledJobCreatePayload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/scheduler/jobs/{job_key}": {
+      "get": {
+        "tags": [
+          "OS Job Scheduler"
+        ],
+        "summary": "Api Get Job",
+        "operationId": "api_get_job_scheduler_jobs__job_key__get",
+        "parameters": [
+          {
+            "name": "job_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "OS Job Scheduler"
+        ],
+        "summary": "Api Delete Job",
+        "operationId": "api_delete_job_scheduler_jobs__job_key__delete",
+        "parameters": [
+          {
+            "name": "job_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/scheduler/jobs/{job_key}/run": {
+      "post": {
+        "tags": [
+          "OS Job Scheduler"
+        ],
+        "summary": "Api Run Job Now",
+        "operationId": "api_run_job_now_scheduler_jobs__job_key__run_post",
+        "parameters": [
+          {
+            "name": "job_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/scheduler/jobs/{job_key}/toggle": {
+      "post": {
+        "tags": [
+          "OS Job Scheduler"
+        ],
+        "summary": "Api Toggle Job",
+        "operationId": "api_toggle_job_scheduler_jobs__job_key__toggle_post",
+        "parameters": [
+          {
+            "name": "job_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/scheduler/runs": {
+      "get": {
+        "tags": [
+          "OS Job Scheduler"
+        ],
+        "summary": "Api List Runs",
+        "operationId": "api_list_runs_scheduler_runs_get",
+        "parameters": [
+          {
+            "name": "job_key",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Job Key"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/scheduler/trigger-event": {
+      "post": {
+        "tags": [
+          "OS Job Scheduler"
+        ],
+        "summary": "Api Trigger Event Rules",
+        "operationId": "api_trigger_event_rules_scheduler_trigger_event_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TriggerEventMatchPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/system/overview": {
+      "get": {
+        "tags": [
+          "OS System Overview"
+        ],
+        "summary": "Unified OS Control Plane Snapshot (locomo.vision contract)",
+        "operationId": "api_system_overview_system_overview_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Api System Overview System Overview Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/finops/summary": {
+      "get": {
+        "tags": [
+          "OS AI FinOps & Budgets"
+        ],
+        "summary": "Api Finops Summary",
+        "operationId": "api_finops_summary_finops_summary_get",
+        "parameters": [
+          {
+            "name": "project_code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Code"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 365,
+              "minimum": 1,
+              "default": 1,
+              "title": "Days"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/finops/ledger": {
+      "get": {
+        "tags": [
+          "OS AI FinOps & Budgets"
+        ],
+        "summary": "Api Finops Ledger",
+        "operationId": "api_finops_ledger_finops_ledger_get",
+        "parameters": [
+          {
+            "name": "project_code",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Code"
+            }
+          },
+          {
+            "name": "provider",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Provider"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/finops/record": {
+      "post": {
+        "tags": [
+          "OS AI FinOps & Budgets"
+        ],
+        "summary": "Api Finops Record",
+        "operationId": "api_finops_record_finops_record_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinOpsRecordPayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/bootstrap/version-check": {
+      "post": {
+        "tags": [
+          "Bootstrap & Version Sync",
+          "Bootstrap & Version Sync"
+        ],
+        "summary": "Check Project Version",
+        "description": "Detect project's current Locomo Agent OS version and compare with gateway.\n\nReturns version info, confidence score, and migration plan if needed.",
+        "operationId": "check_project_version_bootstrap_version_check_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VersionCheckRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionCheckResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/bootstrap/auto-migrate": {
+      "post": {
+        "tags": [
+          "Bootstrap & Version Sync",
+          "Bootstrap & Version Sync"
+        ],
+        "summary": "Auto Migrate Project",
+        "description": "Execute full automated migration pipeline.\n\nRuns all migration steps sequentially with verification gates.\nSupports dry-run mode for safe testing.",
+        "operationId": "auto_migrate_project_bootstrap_auto_migrate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MigrationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MigrationResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/bootstrap/migration-status/{project_code}": {
+      "get": {
+        "tags": [
+          "Bootstrap & Version Sync",
+          "Bootstrap & Version Sync"
+        ],
+        "summary": "Get Migration Status",
+        "description": "Get migration status for a project.",
+        "operationId": "get_migration_status_bootstrap_migration_status__project_code__get",
+        "parameters": [
+          {
+            "name": "project_code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Code"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MigrationStatusResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/bootstrap/verify": {
+      "post": {
+        "tags": [
+          "Bootstrap & Version Sync",
+          "Bootstrap & Version Sync"
+        ],
+        "summary": "Verify Migration",
+        "description": "Run post-migration verification suite on a project.\n\nChecks all components: cortex.json, .locomo, AGENTS.md, gateway, skills.",
+        "operationId": "verify_migration_bootstrap_verify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VersionCheckRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/bootstrap/project/init-with-migration": {
+      "post": {
+        "tags": [
+          "Bootstrap & Version Sync",
+          "Bootstrap & Version Sync"
+        ],
+        "summary": "Init Project With Migration",
+        "description": "Enhanced project init that auto-detects version and migrates if needed.",
+        "operationId": "init_project_with_migration_bootstrap_project_init_with_migration_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectInitWithMigration"
               }
             }
           },
@@ -3813,6 +5760,47 @@
         ],
         "title": "AskRequest"
       },
+      "BindingUpsertPayload": {
+        "properties": {
+          "project_code": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Project Code"
+          },
+          "allowed_tools": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Allowed Tools"
+          },
+          "denied_tools": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Denied Tools"
+          },
+          "rate_limit_per_min": {
+            "type": "integer",
+            "maximum": 6000.0,
+            "minimum": 1.0,
+            "title": "Rate Limit Per Min",
+            "default": 60
+          },
+          "is_enabled": {
+            "type": "boolean",
+            "title": "Is Enabled",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "project_code"
+        ],
+        "title": "BindingUpsertPayload"
+      },
       "Body_voice_transcribe_voice_transcribe_post": {
         "properties": {
           "file": {
@@ -4037,6 +6025,163 @@
         ],
         "title": "EventEmitPayload"
       },
+      "FinOpsRecordPayload": {
+        "properties": {
+          "project_code": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Project Code"
+          },
+          "provider": {
+            "type": "string",
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Provider"
+          },
+          "model_or_service": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Model Or Service"
+          },
+          "tokens_in": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Tokens In",
+            "default": 0
+          },
+          "tokens_out": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Tokens Out",
+            "default": 0
+          },
+          "estimated_cost_usd": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Cost Usd"
+          },
+          "latency_ms": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Latency Ms",
+            "default": 0
+          },
+          "outcome_status": {
+            "type": "string",
+            "maxLength": 24,
+            "title": "Outcome Status",
+            "default": "ok"
+          },
+          "agent_harness": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Harness"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
+          },
+          "trace_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trace Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "project_code",
+          "provider",
+          "model_or_service"
+        ],
+        "title": "FinOpsRecordPayload"
+      },
+      "GraphPushPayload": {
+        "properties": {
+          "repo_map": {
+            "type": "string",
+            "title": "Repo Map"
+          },
+          "symbols": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Symbols"
+          },
+          "commit_sha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commit Sha"
+          },
+          "scanned_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scanned At"
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "repo_map"
+        ],
+        "title": "GraphPushPayload"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -4096,8 +6241,7 @@
               }
             ],
             "title": "Library Path",
-            "description": "Path ke direktori library skills",
-            "default": "/root/.locomo.agent/skills/library"
+            "description": "Path ke direktori library skills"
           },
           "force_reindex": {
             "type": "boolean",
@@ -4425,6 +6569,198 @@
         ],
         "title": "MemoryStore"
       },
+      "MigrationRequest": {
+        "properties": {
+          "project_code": {
+            "type": "string",
+            "title": "Project Code"
+          },
+          "workspace_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Path"
+          },
+          "from_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Version"
+          },
+          "to_version": {
+            "type": "string",
+            "title": "To Version",
+            "default": "12.5"
+          },
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run",
+            "default": false
+          },
+          "force": {
+            "type": "boolean",
+            "title": "Force",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "project_code"
+        ],
+        "title": "MigrationRequest"
+      },
+      "MigrationResponse": {
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "title": "Task Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "project_code": {
+            "type": "string",
+            "title": "Project Code"
+          },
+          "from_version": {
+            "type": "string",
+            "title": "From Version"
+          },
+          "to_version": {
+            "type": "string",
+            "title": "To Version"
+          },
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run"
+          },
+          "results": {
+            "anyOf": [
+              {
+                "items": {},
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Results"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "type": "object",
+        "required": [
+          "task_id",
+          "status",
+          "project_code",
+          "from_version",
+          "to_version",
+          "dry_run"
+        ],
+        "title": "MigrationResponse"
+      },
+      "MigrationStatusResponse": {
+        "properties": {
+          "project_code": {
+            "type": "string",
+            "title": "Project Code"
+          },
+          "migration_version": {
+            "type": "string",
+            "title": "Migration Version"
+          },
+          "current_step": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Step"
+          },
+          "total_steps": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Steps"
+          },
+          "completed_steps": {
+            "type": "integer",
+            "title": "Completed Steps"
+          },
+          "failed_steps": {
+            "type": "integer",
+            "title": "Failed Steps"
+          },
+          "overall_status": {
+            "type": "string",
+            "title": "Overall Status"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "project_code",
+          "migration_version",
+          "current_step",
+          "total_steps",
+          "completed_steps",
+          "failed_steps",
+          "overall_status",
+          "started_at",
+          "completed_at"
+        ],
+        "title": "MigrationStatusResponse"
+      },
       "PersonaUpdate": {
         "properties": {
           "agent_name": {
@@ -4564,6 +6900,40 @@
               }
             ],
             "title": "Agent Name"
+          },
+          "parent_project_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Project Code"
+          },
+          "workspace_root": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Root"
+          },
+          "project_role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Role",
+            "default": "standalone"
           }
         },
         "type": "object",
@@ -4572,6 +6942,85 @@
           "project_name"
         ],
         "title": "ProjectInit"
+      },
+      "ProjectInitWithMigration": {
+        "properties": {
+          "project_code": {
+            "type": "string",
+            "title": "Project Code"
+          },
+          "project_name": {
+            "type": "string",
+            "title": "Project Name"
+          },
+          "wsl_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wsl Path"
+          },
+          "windows_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Windows Path"
+          },
+          "api_key_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key Hash"
+          },
+          "tech_stack": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tech Stack"
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          },
+          "auto_migrate": {
+            "type": "boolean",
+            "title": "Auto Migrate",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "project_code",
+          "project_name"
+        ],
+        "title": "ProjectInitWithMigration"
       },
       "ProjectReminderCreate": {
         "properties": {
@@ -4874,6 +7323,131 @@
         ],
         "title": "RepoMapPayload"
       },
+      "ScheduledJobCreatePayload": {
+        "properties": {
+          "job_key": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 3,
+            "pattern": "^[a-z0-9][a-z0-9._\\-:]{2,119}$",
+            "title": "Job Key"
+          },
+          "project_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Code"
+          },
+          "trigger_type": {
+            "type": "string",
+            "enum": [
+              "cron",
+              "interval",
+              "event_rule",
+              "once"
+            ],
+            "title": "Trigger Type"
+          },
+          "cron_expr": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cron Expr"
+          },
+          "interval_seconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 2592000.0,
+                "minimum": 5.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interval Seconds"
+          },
+          "event_match_rule": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Match Rule"
+          },
+          "target_type": {
+            "type": "string",
+            "enum": [
+              "internal_handler",
+              "service_tool",
+              "agent_task",
+              "webhook_notify"
+            ],
+            "title": "Target Type"
+          },
+          "target_ref": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 2,
+            "title": "Target Ref"
+          },
+          "payload_json": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Payload Json"
+          },
+          "max_retries": {
+            "type": "integer",
+            "maximum": 10.0,
+            "minimum": 0.0,
+            "title": "Max Retries",
+            "default": 3
+          },
+          "timeout_seconds": {
+            "type": "integer",
+            "maximum": 1800.0,
+            "minimum": 5.0,
+            "title": "Timeout Seconds",
+            "default": 120
+          },
+          "jitter_seconds": {
+            "type": "integer",
+            "maximum": 300.0,
+            "minimum": 0.0,
+            "title": "Jitter Seconds",
+            "default": 0
+          },
+          "is_enabled": {
+            "type": "boolean",
+            "title": "Is Enabled",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_key",
+          "trigger_type",
+          "target_type",
+          "target_ref"
+        ],
+        "title": "ScheduledJobCreatePayload"
+      },
       "SemanticAskPayload": {
         "properties": {
           "project_code": {
@@ -4997,6 +7571,388 @@
           "query"
         ],
         "title": "SemanticSearchPayload"
+      },
+      "ServiceApprovePayload": {
+        "properties": {
+          "approve_pending_schema": {
+            "type": "boolean",
+            "title": "Approve Pending Schema",
+            "default": true
+          },
+          "activate": {
+            "type": "boolean",
+            "title": "Activate",
+            "default": true
+          },
+          "expose_mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "eager",
+                  "on_demand",
+                  "disabled"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expose Mode"
+          }
+        },
+        "type": "object",
+        "title": "ServiceApprovePayload"
+      },
+      "ServiceRegisterPayload": {
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "maxLength": 150,
+            "minLength": 3,
+            "pattern": "^[a-z0-9][a-z0-9._/\\-]{2,149}$",
+            "title": "Service Id"
+          },
+          "slug": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 2,
+            "pattern": "^[a-z][a-z0-9_]{1,63}$",
+            "title": "Slug"
+          },
+          "display_name": {
+            "type": "string",
+            "maxLength": 150,
+            "minLength": 2,
+            "title": "Display Name"
+          },
+          "service_kind": {
+            "type": "string",
+            "enum": [
+              "mcp_server",
+              "http_api",
+              "app_ui",
+              "plugin_pack"
+            ],
+            "title": "Service Kind",
+            "default": "mcp_server"
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "first_party",
+              "cloud_catalog",
+              "local_custom"
+            ],
+            "title": "Origin",
+            "default": "local_custom"
+          },
+          "trust_tier": {
+            "type": "integer",
+            "maximum": 3.0,
+            "minimum": 0.0,
+            "title": "Trust Tier",
+            "default": 0
+          },
+          "version": {
+            "type": "string",
+            "maxLength": 40,
+            "title": "Version",
+            "default": "0.0.0"
+          },
+          "transport_protocol": {
+            "type": "string",
+            "maxLength": 40,
+            "title": "Transport Protocol",
+            "default": "mcp_streamable_http"
+          },
+          "base_url": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 8,
+            "title": "Base Url"
+          },
+          "mcp_endpoint": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mcp Endpoint",
+            "default": "/mcp"
+          },
+          "manifest_endpoint": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest Endpoint",
+            "default": "/mcp/manifest"
+          },
+          "health_endpoint": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Health Endpoint",
+            "default": "/health"
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "maximum": 180000.0,
+            "minimum": 1000.0,
+            "title": "Timeout Ms",
+            "default": 30000
+          },
+          "auth_mode": {
+            "type": "string",
+            "enum": [
+              "none",
+              "bearer_env_ref",
+              "header_env_ref",
+              "file_0600_ref",
+              "oauth2_pkce"
+            ],
+            "title": "Auth Mode",
+            "default": "none"
+          },
+          "auth_header": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Header",
+            "default": "Authorization"
+          },
+          "auth_prefix": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Prefix",
+            "default": "Bearer "
+          },
+          "auth_ref": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Ref"
+          },
+          "namespace_prefix": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[a-z][a-z0-9_]{1,63}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Namespace Prefix"
+          },
+          "deduplicate_prefix": {
+            "type": "boolean",
+            "title": "Deduplicate Prefix",
+            "default": true
+          },
+          "expose_mode": {
+            "type": "string",
+            "enum": [
+              "eager",
+              "on_demand",
+              "disabled"
+            ],
+            "title": "Expose Mode",
+            "default": "on_demand"
+          },
+          "security_policy": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Security Policy"
+          }
+        },
+        "type": "object",
+        "required": [
+          "service_id",
+          "slug",
+          "display_name",
+          "base_url"
+        ],
+        "title": "ServiceRegisterPayload"
+      },
+      "ServiceUpdatePayload": {
+        "properties": {
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 150
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "base_url": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Url"
+          },
+          "timeout_ms": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 180000.0,
+                "minimum": 1000.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeout Ms"
+          },
+          "auth_mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "bearer_env_ref",
+                  "header_env_ref",
+                  "file_0600_ref",
+                  "oauth2_pkce"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Mode"
+          },
+          "auth_header": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Header"
+          },
+          "auth_prefix": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Prefix"
+          },
+          "auth_ref": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Ref"
+          },
+          "expose_mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "eager",
+                  "on_demand",
+                  "disabled"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expose Mode"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "PENDING_APPROVAL",
+                  "ACTIVE",
+                  "DEGRADED",
+                  "QUARANTINED",
+                  "DISABLED"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "security_policy": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Security Policy"
+          }
+        },
+        "type": "object",
+        "title": "ServiceUpdatePayload"
       },
       "SkillRatePayload": {
         "properties": {
@@ -5214,6 +8170,41 @@
         ],
         "title": "TTSRequest"
       },
+      "TaskClaimNextPayload": {
+        "properties": {
+          "worker_id": {
+            "type": "string",
+            "title": "Worker Id"
+          },
+          "project_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Code"
+          },
+          "worktree_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worktree Path"
+          }
+        },
+        "type": "object",
+        "required": [
+          "worker_id"
+        ],
+        "title": "TaskClaimNextPayload"
+      },
       "TaskClaimPayload": {
         "properties": {
           "task_id": {
@@ -5223,6 +8214,17 @@
           "worker_id": {
             "type": "string",
             "title": "Worker Id"
+          },
+          "worktree_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worktree Path"
           }
         },
         "type": "object",
@@ -5260,6 +8262,39 @@
               }
             ],
             "title": "Result Summary"
+          },
+          "fencing_token": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fencing Token"
+          },
+          "verifier_exit_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verifier Exit Code"
+          },
+          "verifier_output": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verifier Output"
           }
         },
         "type": "object",
@@ -5328,6 +8363,75 @@
               }
             ],
             "title": "Fallback Chain"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          },
+          "harness": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Harness"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "spec_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spec Ref"
+          },
+          "acceptance_criteria": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acceptance Criteria"
+          },
+          "verifier_cmd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verifier Cmd"
           }
         },
         "type": "object",
@@ -5379,6 +8483,17 @@
           "task_id": {
             "type": "string",
             "title": "Task Id"
+          },
+          "fencing_token": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fencing Token"
           }
         },
         "type": "object",
@@ -5386,6 +8501,131 @@
           "task_id"
         ],
         "title": "TaskHeartbeatPayload"
+      },
+      "TaskRecoverPayload": {
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "title": "Task Id"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "default": "worker_crashed_or_timed_out"
+          }
+        },
+        "type": "object",
+        "required": [
+          "task_id"
+        ],
+        "title": "TaskRecoverPayload"
+      },
+      "ToolDiscoverPayload": {
+        "properties": {
+          "query": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Query"
+          },
+          "project_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Code"
+          },
+          "service_slug": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service Slug"
+          },
+          "top_k": {
+            "type": "integer",
+            "maximum": 20.0,
+            "minimum": 1.0,
+            "title": "Top K",
+            "default": 5
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "query"
+        ],
+        "title": "ToolDiscoverPayload"
+      },
+      "ToolInvokePayload": {
+        "properties": {
+          "qualified_tool": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 3,
+            "title": "Qualified Tool"
+          },
+          "arguments": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Arguments"
+          },
+          "project_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Code"
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "qualified_tool"
+        ],
+        "title": "ToolInvokePayload"
       },
       "ToolLogPayload": {
         "properties": {
@@ -5626,6 +8866,45 @@
         ],
         "title": "ToolResolvePayload"
       },
+      "TriggerEventMatchPayload": {
+        "properties": {
+          "event_type": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Event Type"
+          },
+          "action": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Action"
+          },
+          "project_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Code"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Payload"
+          }
+        },
+        "type": "object",
+        "required": [
+          "event_type",
+          "action"
+        ],
+        "title": "TriggerEventMatchPayload"
+      },
       "ValidationError": {
         "properties": {
           "loc": {
@@ -5665,6 +8944,80 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "VersionCheckRequest": {
+        "properties": {
+          "project_code": {
+            "type": "string",
+            "title": "Project Code"
+          },
+          "workspace_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Path"
+          }
+        },
+        "type": "object",
+        "required": [
+          "project_code"
+        ],
+        "title": "VersionCheckRequest"
+      },
+      "VersionCheckResponse": {
+        "properties": {
+          "project_code": {
+            "type": "string",
+            "title": "Project Code"
+          },
+          "detected_version": {
+            "type": "string",
+            "title": "Detected Version"
+          },
+          "gateway_version": {
+            "type": "string",
+            "title": "Gateway Version"
+          },
+          "confidence": {
+            "type": "number",
+            "title": "Confidence"
+          },
+          "needs_migration": {
+            "type": "boolean",
+            "title": "Needs Migration"
+          },
+          "sources": {
+            "items": {},
+            "type": "array",
+            "title": "Sources"
+          },
+          "migration_plan": {
+            "items": {},
+            "type": "array",
+            "title": "Migration Plan"
+          },
+          "estimated_duration_seconds": {
+            "type": "integer",
+            "title": "Estimated Duration Seconds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "project_code",
+          "detected_version",
+          "gateway_version",
+          "confidence",
+          "needs_migration",
+          "sources",
+          "migration_plan",
+          "estimated_duration_seconds"
+        ],
+        "title": "VersionCheckResponse"
       },
       "WASendRequest": {
         "properties": {
@@ -5723,30 +9076,6 @@
           "recipient"
         ],
         "title": "WASendResponse"
-      },
-      "WebhookInboundPayload": {
-        "properties": {
-          "source_service": {
-            "type": "string",
-            "title": "Source Service"
-          },
-          "event": {
-            "type": "string",
-            "title": "Event"
-          },
-          "data": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Data"
-          }
-        },
-        "type": "object",
-        "required": [
-          "source_service",
-          "event",
-          "data"
-        ],
-        "title": "WebhookInboundPayload"
       }
     }
   }
