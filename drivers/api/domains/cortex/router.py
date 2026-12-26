@@ -8,8 +8,15 @@ import os
 import requests
 from psycopg2.extras import Json
 import psycopg2
-from core.database import get_db_connection
-from domains.cortex.service import VALID_PHASES, read_cortex, write_cortex_atomic
+from core.database import get_db_connection, db_connection
+from domains.cortex.service import (
+    VALID_PHASES,
+    read_cortex,
+    write_cortex_atomic,
+    update_cortex_atomic,
+    validate_project_code,
+    resolve_project_docs_dir,
+)
 from utils.path_resolver import lookup_project_metadata, resolve_runtime_path
 from symbol_lookup import lookup_symbol_in_project
 from generate_repo_map import generate_repo_map
@@ -21,6 +28,49 @@ import hashlib
 import logging
 
 logger = logging.getLogger(__name__)
+
+
+def _sync_cortex_state_db(conn, project_code: str, state: dict, agent_name: str):
+    """Mirror cortex.json state into PostgreSQL cortex_state table (non-fatal)."""
+    if not project_code or project_code == "__global__":
+        return
+    try:
+        cur = conn.cursor()
+        cur.execute("""
+            INSERT INTO cortex_state (
+                project_code, version, current_phase, status, active_tasks,
+                tech_stack, last_agent, last_agent_at, last_updated
+            )
+            SELECT
+                p.project_code, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+            FROM os_projects p
+            WHERE p.project_code = %s
+            ON CONFLICT (project_code) DO UPDATE SET
+                version       = EXCLUDED.version,
+                current_phase = EXCLUDED.current_phase,
+                status        = EXCLUDED.status,
+                active_tasks  = EXCLUDED.active_tasks,
+                tech_stack    = COALESCE(EXCLUDED.tech_stack, cortex_state.tech_stack),
+                last_agent    = EXCLUDED.last_agent,
+                last_agent_at = EXCLUDED.last_agent_at,
+                last_updated  = EXCLUDED.last_updated;
+        """, (
+            str(state.get("version", settings.OS_VERSION)),
+            str(state.get("current_phase", "TRIAGE")),
+            str(state.get("status", "RUNNING")),
+            Json(state.get("active_tasks") or []),
+            Json(state.get("tech_stack") or {}),
+            agent_name,
+            project_code,
+        ))
+        conn.commit()
+        cur.close()
+    except Exception as e:
+        try:
+            conn.rollback()
+        except Exception as rb_err:
+            logger.debug("rollback failed in _sync_cortex_state_db: %s", rb_err)
+        logger.warning("[Cortex DB Sync Error] %s: %s", project_code, e)
 
 
 def _record_project_agent(conn, project_code: str, agent_name: str):
@@ -66,61 +116,65 @@ class ContextBundlePayload(BaseModel):
 @router.post("/project/init")
 def init_project(data: ProjectInit, request: Request):
     agent_name = _resolve_agent_name(request, data.agent_name)
-    conn = get_db_connection()
-    cur = conn.cursor()
-    cur.execute("""
-        INSERT INTO os_projects
-            (project_code, project_name, wsl_path, windows_path, api_key_hash, tech_stack, last_agent, last_agent_at, parent_project_code, workspace_root, project_role)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP, %s, %s, %s)
-        ON CONFLICT (project_code) DO UPDATE SET
-            project_name        = EXCLUDED.project_name,
-            wsl_path            = COALESCE(EXCLUDED.wsl_path,     os_projects.wsl_path),
-            windows_path        = COALESCE(EXCLUDED.windows_path, os_projects.windows_path),
-            api_key_hash        = COALESCE(EXCLUDED.api_key_hash, os_projects.api_key_hash),
-            tech_stack          = COALESCE(EXCLUDED.tech_stack,   os_projects.tech_stack),
-            last_agent          = EXCLUDED.last_agent,
-            last_agent_at       = CURRENT_TIMESTAMP,
-            parent_project_code = COALESCE(EXCLUDED.parent_project_code, os_projects.parent_project_code),
-            workspace_root      = COALESCE(EXCLUDED.workspace_root,      os_projects.workspace_root),
-            project_role        = COALESCE(EXCLUDED.project_role,        os_projects.project_role)
-    """, (
-        data.project_code, data.project_name, data.wsl_path, data.windows_path,
-        data.api_key_hash, Json(data.tech_stack) if data.tech_stack else None, agent_name,
-        data.parent_project_code, data.workspace_root, data.project_role or "standalone"
-    ))
-    conn.commit()
-    cur.close()
-    conn.close()
+    safe_code = validate_project_code(data.project_code, allow_global=False)
+    project_docs_path = resolve_project_docs_dir(settings.LOCOMO_HOME, safe_code)
+    project_docs_dir = str(project_docs_path)
 
-    # Pillar 1: Scaffolding docs/{project_code}/
-    project_docs_dir = os.path.join(settings.LOCOMO_HOME, "docs", data.project_code)
-    wiki_dir = os.path.join(project_docs_dir, "wiki")
-    os.makedirs(wiki_dir, exist_ok=True)
+    with db_connection() as conn:
+        cur = conn.cursor()
+        try:
+            cur.execute("""
+                INSERT INTO os_projects
+                    (project_code, project_name, wsl_path, windows_path, api_key_hash, tech_stack, last_agent, last_agent_at, parent_project_code, workspace_root, project_role)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP, %s, %s, %s)
+                ON CONFLICT (project_code) DO UPDATE SET
+                    project_name        = EXCLUDED.project_name,
+                    wsl_path            = COALESCE(EXCLUDED.wsl_path,     os_projects.wsl_path),
+                    windows_path        = COALESCE(EXCLUDED.windows_path, os_projects.windows_path),
+                    api_key_hash        = COALESCE(EXCLUDED.api_key_hash, os_projects.api_key_hash),
+                    tech_stack          = COALESCE(EXCLUDED.tech_stack,   os_projects.tech_stack),
+                    last_agent          = EXCLUDED.last_agent,
+                    last_agent_at       = CURRENT_TIMESTAMP,
+                    parent_project_code = COALESCE(EXCLUDED.parent_project_code, os_projects.parent_project_code),
+                    workspace_root      = COALESCE(EXCLUDED.workspace_root,      os_projects.workspace_root),
+                    project_role        = COALESCE(EXCLUDED.project_role,        os_projects.project_role)
+            """, (
+                safe_code, data.project_name, data.wsl_path, data.windows_path,
+                data.api_key_hash, Json(data.tech_stack) if data.tech_stack else None, agent_name,
+                data.parent_project_code, data.workspace_root, data.project_role or "standalone"
+            ))
+            conn.commit()
+        finally:
+            cur.close()
 
-    cortex_path = os.path.join(project_docs_dir, "cortex.json")
-    if not os.path.exists(cortex_path):
-        initial_cortex = {
-            "version": settings.OS_VERSION,
-            "current_phase": "TRIAGE",
-            "active_tasks": [],
-            "status": "IDLE",
-            "tech_stack": data.tech_stack or {},
-            "last_agent": agent_name,
-            "last_agent_at": datetime.now().isoformat(),
-            "last_updated": datetime.now().isoformat()
-        }
-        with open(cortex_path, "w") as f:
-            json.dump(initial_cortex, f, indent=2)
+        # Pillar 1: Scaffolding docs/{project_code}/
+        wiki_dir = os.path.join(project_docs_dir, "wiki")
+        os.makedirs(wiki_dir, exist_ok=True)
+
+        cortex_path = os.path.join(project_docs_dir, "cortex.json")
+        if not os.path.exists(cortex_path):
+            initial_cortex = {
+                "version": settings.OS_VERSION,
+                "current_phase": "TRIAGE",
+                "active_tasks": [],
+                "status": "IDLE",
+                "tech_stack": data.tech_stack or {},
+                "last_agent": agent_name,
+                "last_agent_at": datetime.now().isoformat(),
+                "last_updated": datetime.now().isoformat()
+            }
+            write_cortex_atomic(settings.LOCOMO_HOME, safe_code, initial_cortex)
+            _sync_cortex_state_db(conn, safe_code, initial_cortex, agent_name)
 
     changelog_path = os.path.join(project_docs_dir, "changelog.md")
     if not os.path.exists(changelog_path):
-        with open(changelog_path, "w") as f:
+        with open(changelog_path, "w", encoding="utf-8") as f:
             f.write(f"# Changelog Project: {data.project_name}\n\n*Diinisiasi pada: {datetime.now().isoformat()} oleh [{agent_name}]*\n\n")
 
     error_path = os.path.join(project_docs_dir, "error-traces.log")
     if not os.path.exists(error_path):
-        with open(error_path, "w") as f:
-            f.write(f"=== Error Traces Log: {data.project_code} ===\n")
+        with open(error_path, "w", encoding="utf-8") as f:
+            f.write(f"=== Error Traces Log: {safe_code} ===\n")
 
     # Tier 1 Context: Generate Structural Repo-Map Skeleton
     repo_map_path = os.path.join(project_docs_dir, "repo-map.txt")
@@ -135,7 +189,7 @@ def init_project(data: ProjectInit, request: Request):
 
     return {
         "status": "success",
-        "project": data.project_code,
+        "project": safe_code,
         "docs_path": project_docs_dir,
         "wsl_path": data.wsl_path,
         "windows_path": data.windows_path,
@@ -149,19 +203,21 @@ def init_project(data: ProjectInit, request: Request):
 @router.get("/project/tree/{workspace_code}")
 def get_project_tree(workspace_code: str):
     """Mengembalikan hierarki multi-project (parent workspace + seluruh sub-proyek)."""
-    conn = get_db_connection(register=False)
-    cur = conn.cursor()
-    cur.execute("""
-        SELECT project_code, project_name, wsl_path, windows_path, parent_project_code, workspace_root, project_role, last_agent, last_agent_at
-        FROM os_projects
-        WHERE project_code = %s OR parent_project_code = %s
-        ORDER BY CASE WHEN project_code = %s THEN 0 ELSE 1 END, project_code;
-    """, (workspace_code, workspace_code, workspace_code))
-    rows = cur.fetchall()
-    cur.close()
-    conn.close()
+    safe_workspace = validate_project_code(workspace_code, allow_global=False)
+    with db_connection(register=False) as conn:
+        cur = conn.cursor()
+        try:
+            cur.execute("""
+                SELECT project_code, project_name, wsl_path, windows_path, parent_project_code, workspace_root, project_role, last_agent, last_agent_at
+                FROM os_projects
+                WHERE project_code = %s OR parent_project_code = %s
+                ORDER BY CASE WHEN project_code = %s THEN 0 ELSE 1 END, project_code;
+            """, (safe_workspace, safe_workspace, safe_workspace))
+            rows = cur.fetchall()
+        finally:
+            cur.close()
     if not rows:
-        raise HTTPException(status_code=404, detail=f"Workspace '{workspace_code}' tidak ditemukan.")
+        raise HTTPException(status_code=404, detail=f"Workspace '{safe_workspace}' tidak ditemukan.")
     items = [
         {
             "project_code": r[0], "project_name": r[1], "wsl_path": r[2],
@@ -170,15 +226,15 @@ def get_project_tree(workspace_code: str):
         }
         for r in rows
     ]
-    return {"status": "success", "workspace_code": workspace_code, "count": len(items), "projects": items}
+    return {"status": "success", "workspace_code": safe_workspace, "count": len(items), "projects": items}
 
 
 # ── Pilar 2: Smart Environment Project Metadata ───────────────────────────────
 @router.get("/project/metadata")
 def get_project_metadata(project_code: str, x_runtime_os: Optional[str] = Header(default="wsl")):
-    conn = get_db_connection()
-    meta = lookup_project_metadata(conn, project_code)
-    conn.close()
+    safe_code = validate_project_code(project_code, allow_global=False)
+    with db_connection() as conn:
+        meta = lookup_project_metadata(conn, safe_code)
     resolved_path = resolve_runtime_path(meta, x_runtime_os)
     meta["resolved_cwd"] = resolved_path
     meta["detected_os"] = x_runtime_os
@@ -289,91 +345,200 @@ def generate_embedding(text: str, model: Optional[str] = None, expected_dim: Opt
 @router.post("/memory/cortex/transition")
 def update_cortex_state(data: CortexTransition, request: Request):
     agent_name = _resolve_agent_name(request, data.agent_name)
+    safe_code = validate_project_code(data.project_code, allow_global=True)
     phase = data.phase.upper()
-    try:
-        state = read_cortex(settings.LOCOMO_HOME, data.project_code)
-    except HTTPException as he:
-        if he.status_code == 404:
-            state = {"version": settings.OS_VERSION, "current_phase": "TRIAGE", "status": "IDLE", "active_tasks": []}
-        else:
-            raise he
+    now_iso = datetime.now().isoformat()
 
-    state["version"] = settings.OS_VERSION
-    state["current_phase"] = phase
-    state["status"] = data.status or state.get("status", "RUNNING")
-    if data.active_tasks is not None:
-        state["active_tasks"] = data.active_tasks
-    state["last_agent"] = agent_name
-    state["last_agent_at"] = datetime.now().isoformat()
-    state["last_updated"] = datetime.now().isoformat()
+    def _mutate(current: Optional[dict]) -> dict:
+        state = dict(current) if current else {
+            "version": settings.OS_VERSION,
+            "current_phase": "TRIAGE",
+            "status": "IDLE",
+            "active_tasks": [],
+        }
+        state["version"] = settings.OS_VERSION
+        state["current_phase"] = phase
+        state["status"] = data.status or state.get("status", "RUNNING")
+        if data.active_tasks is not None:
+            state["active_tasks"] = data.active_tasks
+        state["last_agent"] = agent_name
+        state["last_agent_at"] = now_iso
+        state["last_updated"] = now_iso
+        return state
 
-    write_cortex_atomic(settings.LOCOMO_HOME, data.project_code, state)
+    state = update_cortex_atomic(settings.LOCOMO_HOME, safe_code, _mutate)
 
-    conn = get_db_connection(register=False)
-    _record_project_agent(conn, data.project_code, agent_name)
-    conn.close()
+    with db_connection(register=False) as conn:
+        _sync_cortex_state_db(conn, safe_code, state, agent_name)
+        _record_project_agent(conn, safe_code, agent_name)
 
     return {"status": "success", "cortex": state}
 
 
-class LogPayload(BaseModel):
-    project_code: str
-    message: str
-    agent_name: Optional[str] = None
+@router.post("/memory/cortex/tasks/resolve")
+def resolve_cortex_task(data: CortexTaskResolvePayload, request: Request):
+    """Selesaikan atau hapus satu task dari active_tasks di cortex.json secara atomic + sinkron ke DB cortex_state."""
+    agent_name = _resolve_agent_name(request, data.agent_name)
+    safe_code = validate_project_code(data.project_code, allow_global=True)
+    action = (data.action or "remove").strip().lower()
+    if action not in {"remove", "complete"}:
+        raise HTTPException(status_code=422, detail="action harus 'remove' atau 'complete'.")
+    now_iso = datetime.now().isoformat()
+    safe_note = scrub_dlp_text(data.note) if data.note else None
+    matched = {"count": 0}
+
+    def _mutate(current: Optional[dict]) -> dict:
+        if current is None:
+            raise HTTPException(status_code=404, detail=f"cortex.json tidak ditemukan untuk project '{safe_code}'.")
+        state = dict(current)
+        tasks = list(state.get("active_tasks") or [])
+        new_tasks = []
+        for task in tasks:
+            if isinstance(task, dict) and str(task.get("id")) == str(data.task_id):
+                matched["count"] += 1
+                if action == "complete":
+                    updated_task = dict(task)
+                    updated_task["status"] = "COMPLETED"
+                    updated_task["resolved_at"] = now_iso
+                    updated_task["resolved_by"] = agent_name
+                    if safe_note:
+                        updated_task["resolution_note"] = safe_note
+                    new_tasks.append(updated_task)
+                # action == "remove": omit task
+            else:
+                new_tasks.append(task)
+        state["version"] = settings.OS_VERSION
+        state["active_tasks"] = new_tasks
+        state["last_agent"] = agent_name
+        state["last_agent_at"] = now_iso
+        state["last_updated"] = now_iso
+        return state
+
+    state = update_cortex_atomic(settings.LOCOMO_HOME, safe_code, _mutate)
+
+    with db_connection(register=False) as conn:
+        _sync_cortex_state_db(conn, safe_code, state, agent_name)
+        _record_project_agent(conn, safe_code, agent_name)
+
+    return {
+        "status": "success",
+        "project_code": safe_code,
+        "task_id": data.task_id,
+        "action": action,
+        "matched": matched["count"],
+        "cortex": state,
+    }
 
 
 @router.post("/memory/changelog")
 def append_changelog(data: LogPayload, request: Request):
     agent_name = _resolve_agent_name(request, data.agent_name)
+    safe_code = validate_project_code(data.project_code, allow_global=False)
     safe_message = scrub_dlp_text(data.message)
-    project_docs_dir = os.path.join(settings.LOCOMO_HOME, "docs", data.project_code)
-    os.makedirs(project_docs_dir, exist_ok=True)
-    changelog_path = os.path.join(project_docs_dir, "changelog.md")
+    project_docs_dir = resolve_project_docs_dir(settings.LOCOMO_HOME, safe_code)
+    project_docs_dir.mkdir(parents=True, exist_ok=True)
+    changelog_path = project_docs_dir / "changelog.md"
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     with open(changelog_path, "a", encoding="utf-8") as f:
         f.write(f"- **[{timestamp}] [{agent_name}]** {safe_message}\n")
 
-    conn = get_db_connection(register=False)
-    try:
-        cur = conn.cursor()
-        cur.execute(
-            "INSERT INTO changelog (project_code, agent_name, message) VALUES (%s, %s, %s);",
-            (data.project_code, agent_name, safe_message),
-        )
-        conn.commit()
-        cur.close()
-    except Exception as e:
-        print(f"[Changelog DB Mirror Warning] {e}")
-    _record_project_agent(conn, data.project_code, agent_name)
-    conn.close()
+    with db_connection(register=False) as conn:
+        try:
+            cur = conn.cursor()
+            try:
+                cur.execute(
+                    "INSERT INTO changelog (project_code, agent_name, message) VALUES (%s, %s, %s);",
+                    (safe_code, agent_name, safe_message),
+                )
+                conn.commit()
+            finally:
+                cur.close()
+        except Exception as e:
+            try:
+                conn.rollback()
+            except Exception as _rb:
+                logger.debug("ignored %s", _rb)
+            logger.warning("[Changelog DB Mirror Warning] %s: %s", safe_code, e)
+        _record_project_agent(conn, safe_code, agent_name)
 
     return {"status": "logged", "agent": agent_name}
 
 
 @router.get("/memory/error")
-def get_error_traces(project_code: str, limit: int = 50):
-    """Membaca error traces terbaru proyek (DB error_traces + mirror error-traces.log)."""
+def get_error_traces(project_code: str, limit: int = 50, status: Optional[str] = None):
+    """Membaca error traces terbaru proyek (DB error_traces terstruktur + mirror error-traces.log)."""
+    safe_code = validate_project_code(project_code, allow_global=False)
+    project_docs_dir = resolve_project_docs_dir(settings.LOCOMO_HOME, safe_code)
     limit = min(max(limit, 1), 200)
+    status_filter = status.strip().upper() if status else None
+    if status_filter and status_filter not in {"OPEN", "RESOLVED", "ALL"}:
+        raise HTTPException(status_code=422, detail="status harus 'OPEN', 'RESOLVED', atau 'ALL'.")
+
     db_rows = []
+    open_count = 0
     try:
-        conn = get_db_connection(register=False)
-        cur = conn.cursor()
-        cur.execute("""
-            SELECT id, agent_name, message, created_at
-            FROM error_traces
-            WHERE project_code = %s
-            ORDER BY created_at DESC LIMIT %s;
-        """, (project_code, limit))
-        for r in cur.fetchall():
-            db_rows.append({"id": str(r[0]), "agent_name": r[1], "message": r[2], "created_at": str(r[3])})
-        cur.close()
-        conn.close()
+        with db_connection(register=False) as conn:
+            cur = conn.cursor()
+            try:
+                try:
+                    cur.execute(
+                        "SELECT COUNT(*) FROM error_traces WHERE project_code = %s AND status = 'OPEN';",
+                        (safe_code,),
+                    )
+                    open_count = int(cur.fetchone()[0] or 0)
+                    if status_filter in {"OPEN", "RESOLVED"}:
+                        cur.execute("""
+                            SELECT id, agent_name, message, created_at, status, resolved_at, resolved_by, resolution_note
+                            FROM error_traces
+                            WHERE project_code = %s AND status = %s
+                            ORDER BY created_at DESC LIMIT %s;
+                        """, (safe_code, status_filter, limit))
+                    else:
+                        cur.execute("""
+                            SELECT id, agent_name, message, created_at, status, resolved_at, resolved_by, resolution_note
+                            FROM error_traces
+                            WHERE project_code = %s
+                            ORDER BY created_at DESC LIMIT %s;
+                        """, (safe_code, limit))
+                    for r in cur.fetchall():
+                        db_rows.append({
+                            "id": str(r[0]),
+                            "agent_name": r[1],
+                            "message": r[2],
+                            "created_at": str(r[3]),
+                            "status": r[4] or "OPEN",
+                            "resolved_at": str(r[5]) if r[5] else None,
+                            "resolved_by": r[6],
+                            "resolution_note": r[7],
+                        })
+                except Exception:
+                    conn.rollback()
+                    cur.execute("""
+                        SELECT id, agent_name, message, created_at
+                        FROM error_traces
+                        WHERE project_code = %s
+                        ORDER BY created_at DESC LIMIT %s;
+                    """, (safe_code, limit))
+                    for r in cur.fetchall():
+                        db_rows.append({
+                            "id": str(r[0]),
+                            "agent_name": r[1],
+                            "message": r[2],
+                            "created_at": str(r[3]),
+                            "status": "OPEN",
+                            "resolved_at": None,
+                            "resolved_by": None,
+                            "resolution_note": None,
+                        })
+                    open_count = len(db_rows)
+            finally:
+                cur.close()
     except Exception as _exc:
         logger.debug("ignored %s", _exc)
 
     log_lines = []
-    error_path = os.path.join(settings.LOCOMO_HOME, "docs", project_code, "error-traces.log")
-    if os.path.exists(error_path):
+    error_path = project_docs_dir / "error-traces.log"
+    if error_path.exists():
         try:
             with open(error_path, "r", encoding="utf-8", errors="ignore") as f:
                 log_lines = [line.rstrip("\n") for line in f.readlines()[-limit:]]
@@ -382,8 +547,9 @@ def get_error_traces(project_code: str, limit: int = 50):
 
     return {
         "status": "success",
-        "project_code": project_code,
+        "project_code": safe_code,
         "db_count": len(db_rows),
+        "open_count": open_count,
         "errors": db_rows,
         "log_tail": log_lines,
     }
@@ -392,29 +558,100 @@ def get_error_traces(project_code: str, limit: int = 50):
 @router.post("/memory/error")
 def append_error(data: LogPayload, request: Request):
     agent_name = _resolve_agent_name(request, data.agent_name)
+    safe_code = validate_project_code(data.project_code, allow_global=False)
     safe_message = scrub_dlp_text(data.message)
-    project_docs_dir = os.path.join(settings.LOCOMO_HOME, "docs", data.project_code)
-    os.makedirs(project_docs_dir, exist_ok=True)
-    error_path = os.path.join(project_docs_dir, "error-traces.log")
+    project_docs_dir = resolve_project_docs_dir(settings.LOCOMO_HOME, safe_code)
+    project_docs_dir.mkdir(parents=True, exist_ok=True)
+    error_path = project_docs_dir / "error-traces.log"
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     with open(error_path, "a", encoding="utf-8") as f:
         f.write(f"[{timestamp}] [{agent_name}] ERROR: {safe_message}\n")
 
-    conn = get_db_connection(register=False)
-    try:
-        cur = conn.cursor()
-        cur.execute(
-            "INSERT INTO error_traces (project_code, agent_name, message) VALUES (%s, %s, %s);",
-            (data.project_code, agent_name, safe_message),
-        )
-        conn.commit()
-        cur.close()
-    except Exception as e:
-        print(f"[Error Trace DB Mirror Warning] {e}")
-    _record_project_agent(conn, data.project_code, agent_name)
-    conn.close()
+    with db_connection(register=False) as conn:
+        try:
+            cur = conn.cursor()
+            try:
+                try:
+                    cur.execute(
+                        "INSERT INTO error_traces (project_code, agent_name, message, status) VALUES (%s, %s, %s, 'OPEN');",
+                        (safe_code, agent_name, safe_message),
+                    )
+                except Exception:
+                    conn.rollback()
+                    cur.execute(
+                        "INSERT INTO error_traces (project_code, agent_name, message) VALUES (%s, %s, %s);",
+                        (safe_code, agent_name, safe_message),
+                    )
+                conn.commit()
+            finally:
+                cur.close()
+        except Exception as e:
+            try:
+                conn.rollback()
+            except Exception as _rb:
+                logger.debug("ignored %s", _rb)
+            logger.warning("[Error Trace DB Mirror Warning] %s: %s", safe_code, e)
+        _record_project_agent(conn, safe_code, agent_name)
 
     return {"status": "logged", "agent": agent_name}
+
+
+@router.post("/memory/error/resolve")
+def resolve_error_traces(data: ErrorResolvePayload, request: Request):
+    """Tandai error trace sebagai RESOLVED di DB error_traces dan catat penutup di error-traces.log."""
+    agent_name = _resolve_agent_name(request, data.agent_name)
+    safe_code = validate_project_code(data.project_code, allow_global=False)
+    safe_note = scrub_dlp_text(data.resolution_note)
+    project_docs_dir = resolve_project_docs_dir(settings.LOCOMO_HOME, safe_code)
+    project_docs_dir.mkdir(parents=True, exist_ok=True)
+    error_path = project_docs_dir / "error-traces.log"
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    scope_label = f" (id={data.error_id})" if data.error_id else ""
+    with open(error_path, "a", encoding="utf-8") as f:
+        f.write(f"[{timestamp}] [{agent_name}] RESOLVED{scope_label}: {safe_note}\n")
+
+    resolved_count = 0
+    with db_connection(register=False) as conn:
+        try:
+            cur = conn.cursor()
+            try:
+                if data.error_id:
+                    cur.execute("""
+                        UPDATE error_traces
+                        SET status = 'RESOLVED',
+                            resolved_at = CURRENT_TIMESTAMP,
+                            resolved_by = %s,
+                            resolution_note = %s
+                        WHERE project_code = %s AND id::text = %s AND status <> 'RESOLVED';
+                    """, (agent_name, safe_note, safe_code, str(data.error_id)))
+                else:
+                    cur.execute("""
+                        UPDATE error_traces
+                        SET status = 'RESOLVED',
+                            resolved_at = CURRENT_TIMESTAMP,
+                            resolved_by = %s,
+                            resolution_note = %s
+                        WHERE project_code = %s AND status = 'OPEN';
+                    """, (agent_name, safe_note, safe_code))
+                resolved_count = cur.rowcount or 0
+                conn.commit()
+            finally:
+                cur.close()
+        except Exception as e:
+            try:
+                conn.rollback()
+            except Exception as _rb:
+                logger.debug("ignored %s", _rb)
+            logger.warning("[Error Trace Resolve DB Warning] %s: %s", safe_code, e)
+        _record_project_agent(conn, safe_code, agent_name)
+
+    return {
+        "status": "resolved",
+        "project_code": safe_code,
+        "error_id": data.error_id,
+        "resolved_db_count": resolved_count,
+        "agent": agent_name,
+    }
 
 
 class GraphPushPayload(BaseModel):
@@ -429,7 +666,8 @@ class GraphPushPayload(BaseModel):
 def push_project_graph(project_code: str, data: GraphPushPayload, request: Request):
     """Menerima hasil AST repo-map.txt + symbols.json dari Host Watcher atau CLI `locomo scan` (Zero Docker Mount)."""
     agent_name = _resolve_agent_name(request, data.agent_name)
-    project_docs_dir = os.path.join(settings.LOCOMO_HOME, "docs", project_code)
+    safe_code = validate_project_code(project_code, allow_global=False)
+    project_docs_dir = str(resolve_project_docs_dir(settings.LOCOMO_HOME, safe_code))
     os.makedirs(project_docs_dir, exist_ok=True)
 
     # Atomic write repo-map.txt
@@ -489,42 +727,44 @@ def store_memory(data: MemoryStore, request: Request):
     norm_content = " ".join((data.content or "").split())
     content_hash = hashlib.sha256(norm_content.encode("utf-8")).hexdigest()
 
-    conn = get_db_connection()
-    cur = conn.cursor()
-
-    # Deduplikasi ringan berbasis content_hash (jika kolom tersedia)
-    try:
-        cur.execute("""
-            SELECT id FROM cognitive_memories
-            WHERE project_code = %s AND content_hash = %s
-            LIMIT 1;
-        """, (data.project_code, content_hash))
-        dup = cur.fetchone()
-        if dup:
+    # Deduplikasi ringan berbasis content_hash sebelum memanggil Ollama
+    with db_connection() as conn:
+        cur = conn.cursor()
+        try:
+            cur.execute("""
+                SELECT id FROM cognitive_memories
+                WHERE project_code = %s AND content_hash = %s
+                LIMIT 1;
+            """, (data.project_code, content_hash))
+            dup = cur.fetchone()
+            if dup:
+                return {"status": "duplicate_skipped", "id": str(dup[0]), "agent": agent_name, "content_hash": content_hash}
+        except Exception:
+            conn.rollback()
+        finally:
             cur.close()
-            conn.close()
-            return {"status": "duplicate_skipped", "id": str(dup[0]), "agent": agent_name, "content_hash": content_hash}
-    except Exception:
-        conn.rollback()
 
     embedding = generate_embedding(data.content)
     embedding = validate_embedding_dim(embedding, "generate_embedding")
 
-    try:
-        cur.execute(
-            "INSERT INTO cognitive_memories (project_code, memory_type, content, metadata, embedding_v2, embedding_v2_model, embedding_version, content_hash) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
-            (data.project_code, data.type, data.content, Json(meta), embedding, settings.EMBEDDING_MODEL, 2, content_hash)
-        )
-    except Exception:
-        conn.rollback()
-        cur.execute(
-            "INSERT INTO cognitive_memories (project_code, memory_type, content, metadata, embedding_v2) VALUES (%s, %s, %s, %s, %s)",
-            (data.project_code, data.type, data.content, Json(meta), embedding)
-        )
-    conn.commit()
-    cur.close()
-    _record_project_agent(conn, data.project_code, agent_name)
-    conn.close()
+    with db_connection() as conn:
+        cur = conn.cursor()
+        try:
+            try:
+                cur.execute(
+                    "INSERT INTO cognitive_memories (project_code, memory_type, content, metadata, embedding_v2, embedding_v2_model, embedding_version, content_hash) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                    (data.project_code, data.type, data.content, Json(meta), embedding, settings.EMBEDDING_MODEL, 2, content_hash)
+                )
+            except Exception:
+                conn.rollback()
+                cur.execute(
+                    "INSERT INTO cognitive_memories (project_code, memory_type, content, metadata, embedding_v2) VALUES (%s, %s, %s, %s, %s)",
+                    (data.project_code, data.type, data.content, Json(meta), embedding)
+                )
+            conn.commit()
+        finally:
+            cur.close()
+        _record_project_agent(conn, data.project_code, agent_name)
     return {"status": "stored", "agent": agent_name, "content_hash": content_hash, "embedding_model": settings.EMBEDDING_MODEL, "dim": settings.EMBEDDING_DIM}
 
 
@@ -541,55 +781,64 @@ def query_memory(data: MemoryQuery, request: Request):
     embedding = generate_embedding(data.query)
     embedding = validate_embedding_dim(embedding, "generate_embedding")
 
-    conn = get_db_connection()
-    cur = conn.cursor()
     mode = f"v2_{settings.EMBEDDING_MODEL}_{settings.EMBEDDING_DIM}"
+    rows = []
+    needs_legacy_fallback = False
 
-    try:
-        cur.execute("SELECT 1 FROM cognitive_memories LIMIT 1;")
-        cur.execute("SET LOCAL hnsw.iterative_scan = relaxed_order;")
-    except Exception:
-        conn.rollback()
-
-    cur.execute("""
-        SELECT content, metadata, 1 - (embedding_v2 <=> %(emb)s::vector) AS similarity
-        FROM cognitive_memories
-        WHERE project_code = %(code)s AND embedding_v2 IS NOT NULL
-        ORDER BY embedding_v2 <=> %(emb)s::vector LIMIT %(k)s
-    """, {"emb": embedding, "code": data.project_code, "k": data.top_k})
-    rows = cur.fetchall()
-
-    # Fallback aman ke kolom legacy 1536-dim bila proyek arsip belum di-backfill
-    if not rows:
-        cur.execute("SELECT 1 FROM cognitive_memories WHERE project_code = %s AND embedding IS NOT NULL LIMIT 1;", (data.project_code,))
-        if cur.fetchone():
-            cur.close()
-            conn.close()
-            leg_emb = generate_embedding(
-                data.query,
-                model=settings.LEGACY_EMBEDDING_MODEL,
-                expected_dim=settings.LEGACY_EMBEDDING_DIM,
-            )
-            conn = get_db_connection()
-            cur = conn.cursor()
+    with db_connection() as conn:
+        cur = conn.cursor()
+        try:
             try:
                 cur.execute("SELECT 1 FROM cognitive_memories LIMIT 1;")
                 cur.execute("SET LOCAL hnsw.iterative_scan = relaxed_order;")
             except Exception:
                 conn.rollback()
+
             cur.execute("""
-                SELECT content, metadata, 1 - (embedding <=> %(emb)s::vector) AS similarity
+                SELECT content, metadata, 1 - (embedding_v2 <=> %(emb)s::vector) AS similarity
                 FROM cognitive_memories
-                WHERE project_code = %(code)s AND embedding IS NOT NULL
-                ORDER BY embedding <=> %(emb)s::vector LIMIT %(k)s
-            """, {"emb": leg_emb, "code": data.project_code, "k": data.top_k})
+                WHERE project_code = %(code)s AND embedding_v2 IS NOT NULL
+                ORDER BY embedding_v2 <=> %(emb)s::vector LIMIT %(k)s
+            """, {"emb": embedding, "code": data.project_code, "k": data.top_k})
             rows = cur.fetchall()
-            mode = f"v1_fallback_{settings.LEGACY_EMBEDDING_MODEL}_{settings.LEGACY_EMBEDDING_DIM}"
+
+            if not rows:
+                cur.execute("SELECT 1 FROM cognitive_memories WHERE project_code = %s AND embedding IS NOT NULL LIMIT 1;", (data.project_code,))
+                needs_legacy_fallback = bool(cur.fetchone())
+        finally:
+            cur.close()
+
+        if not needs_legacy_fallback:
+            _record_project_agent(conn, data.project_code, agent_name)
+
+    # Fallback aman ke kolom legacy 1536-dim bila proyek arsip belum di-backfill
+    if needs_legacy_fallback:
+        leg_emb = generate_embedding(
+            data.query,
+            model=settings.LEGACY_EMBEDDING_MODEL,
+            expected_dim=settings.LEGACY_EMBEDDING_DIM,
+        )
+        with db_connection() as conn:
+            cur = conn.cursor()
+            try:
+                try:
+                    cur.execute("SELECT 1 FROM cognitive_memories LIMIT 1;")
+                    cur.execute("SET LOCAL hnsw.iterative_scan = relaxed_order;")
+                except Exception:
+                    conn.rollback()
+                cur.execute("""
+                    SELECT content, metadata, 1 - (embedding <=> %(emb)s::vector) AS similarity
+                    FROM cognitive_memories
+                    WHERE project_code = %(code)s AND embedding IS NOT NULL
+                    ORDER BY embedding <=> %(emb)s::vector LIMIT %(k)s
+                """, {"emb": leg_emb, "code": data.project_code, "k": data.top_k})
+                rows = cur.fetchall()
+                mode = f"v1_fallback_{settings.LEGACY_EMBEDDING_MODEL}_{settings.LEGACY_EMBEDDING_DIM}"
+            finally:
+                cur.close()
+            _record_project_agent(conn, data.project_code, agent_name)
 
     results = [{"content": r[0], "metadata": r[1], "score": float(r[2])} for r in rows]
-    cur.close()
-    _record_project_agent(conn, data.project_code, agent_name)
-    conn.close()
     return {"status": "success", "data": results, "agent": agent_name, "embedding_mode": mode}
 
 

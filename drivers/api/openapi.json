@@ -1241,6 +1241,47 @@
         }
       }
     },
+    "/memory/cortex/tasks/resolve": {
+      "post": {
+        "tags": [
+          "Cortex & Memory",
+          "Cortex"
+        ],
+        "summary": "Resolve Cortex Task",
+        "description": "Selesaikan atau hapus satu task dari active_tasks di cortex.json secara atomic + sinkron ke DB cortex_state.",
+        "operationId": "resolve_cortex_task_memory_cortex_tasks_resolve_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CortexTaskResolvePayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/memory/changelog": {
       "post": {
         "tags": [
@@ -1288,7 +1329,7 @@
           "Cortex"
         ],
         "summary": "Get Error Traces",
-        "description": "Membaca error traces terbaru proyek (DB error_traces + mirror error-traces.log).",
+        "description": "Membaca error traces terbaru proyek (DB error_traces terstruktur + mirror error-traces.log).",
         "operationId": "get_error_traces_memory_error_get",
         "parameters": [
           {
@@ -1308,6 +1349,22 @@
               "type": "integer",
               "default": 50,
               "title": "Limit"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
             }
           }
         ],
@@ -1348,6 +1405,47 @@
               }
             }
           }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/memory/error/resolve": {
+      "post": {
+        "tags": [
+          "Cortex & Memory",
+          "Cortex"
+        ],
+        "summary": "Resolve Error Traces",
+        "description": "Tandai error trace sebagai RESOLVED di DB error_traces dan catat penutup di error-traces.log.",
+        "operationId": "resolve_error_traces_memory_error_resolve_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ErrorResolvePayload"
+              }
+            }
+          },
+          "required": true
         },
         "responses": {
           "200": {
@@ -5190,7 +5288,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_][A-Za-z0-9_. -]{0,63}$"
                 },
                 {
                   "type": "null"
@@ -5249,7 +5348,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_][A-Za-z0-9_. -]{0,63}$"
                 },
                 {
                   "type": "null"
@@ -5265,7 +5365,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "type": "string",
+                  "maxLength": 40
                 },
                 {
                   "type": "null"
@@ -5888,6 +5989,58 @@
         ],
         "title": "ContextBundlePayload"
       },
+      "CortexTaskResolvePayload": {
+        "properties": {
+          "project_code": {
+            "type": "string",
+            "title": "Project Code"
+          },
+          "task_id": {
+            "type": "string",
+            "title": "Task Id"
+          },
+          "action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action",
+            "default": "remove"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "project_code",
+          "task_id"
+        ],
+        "title": "CortexTaskResolvePayload"
+      },
       "CortexTransition": {
         "properties": {
           "project_code": {
@@ -5962,6 +6115,46 @@
         ],
         "title": "EdgeExecutePayload"
       },
+      "ErrorResolvePayload": {
+        "properties": {
+          "project_code": {
+            "type": "string",
+            "title": "Project Code"
+          },
+          "resolution_note": {
+            "type": "string",
+            "title": "Resolution Note"
+          },
+          "error_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Id"
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "project_code",
+          "resolution_note"
+        ],
+        "title": "ErrorResolvePayload"
+      },
       "EventEmitPayload": {
         "properties": {
           "project_code": {
@@ -6031,6 +6224,7 @@
             "type": "string",
             "maxLength": 64,
             "minLength": 1,
+            "pattern": "^[A-Za-z0-9_][A-Za-z0-9_. -]{0,63}$",
             "title": "Project Code"
           },
           "provider": {

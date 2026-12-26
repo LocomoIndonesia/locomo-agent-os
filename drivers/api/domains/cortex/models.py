@@ -32,9 +32,22 @@ class CortexTransition(BaseModel):
     active_tasks: Optional[List[dict]] = None
     agent_name: Optional[str] = None
 
+class CortexTaskResolvePayload(BaseModel):
+    project_code: str
+    task_id: str
+    action: Optional[str] = "remove"  # "remove" or "complete"
+    note: Optional[str] = None
+    agent_name: Optional[str] = None
+
 class LogPayload(BaseModel):
     project_code: str
     message: str
+    agent_name: Optional[str] = None
+
+class ErrorResolvePayload(BaseModel):
+    project_code: str
+    resolution_note: str
+    error_id: Optional[str] = None
     agent_name: Optional[str] = None
 
 class MemoryStore(BaseModel):

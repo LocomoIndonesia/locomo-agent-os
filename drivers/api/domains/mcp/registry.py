@@ -4,11 +4,14 @@ from domains.mcp.models import ToolRegisterPayload, ToolResolvePayload, ToolLogP
 from domains.mcp.router import api_register_tool, api_resolve_tool, list_tools
 
 from domains.cortex.models import (
-    ProjectInit, CortexTransition, LogPayload, MemoryStore, MemoryQuery,
+    ProjectInit, CortexTransition, CortexTaskResolvePayload, LogPayload,
+    ErrorResolvePayload, MemoryStore, MemoryQuery,
     RepoMapPayload, SymbolLookupPayload, ContextBundlePayload
 )
 from domains.cortex.router import (
-    get_cortex_state, append_changelog, append_error, store_memory, query_memory,
+    get_cortex_state, update_cortex_state, resolve_cortex_task,
+    append_changelog, append_error, resolve_error_traces,
+    store_memory, query_memory,
     api_get_repo_map, api_lookup_symbols
 )
 
@@ -42,8 +45,11 @@ def build_mcp_api_registry():
 
         # Functions
         "get_cortex_state": get_cortex_state,
+        "update_cortex_state": update_cortex_state,
+        "resolve_cortex_task": resolve_cortex_task,
         "append_changelog": append_changelog,
         "append_error": append_error,
+        "resolve_error_traces": resolve_error_traces,
         "query_memory": query_memory,
         "store_memory": store_memory,
         "api_get_repo_map": api_get_repo_map,
@@ -69,7 +75,10 @@ def build_mcp_api_registry():
         "api_semantic_search": api_semantic_search,
 
         # Payloads / Models
+        "CortexTransition": CortexTransition,
+        "CortexTaskResolvePayload": CortexTaskResolvePayload,
         "LogPayload": LogPayload,
+        "ErrorResolvePayload": ErrorResolvePayload,
         "MemoryQuery": MemoryQuery,
         "MemoryStore": MemoryStore,
         "RepoMapPayload": RepoMapPayload,

@@ -24,7 +24,7 @@ services:
       - GEMINI_MODEL=gemini-1.5-flash
     volumes:
       - ./api:/app
-      - ../:/root/.locomo.agent:rw
+      - ${LOCOMO_DEV_HOME:-~/.locomo.agent-dev}:/root/.locomo.agent:rw
     networks:
       - locomo-agent-gateway_default
     restart: unless-stopped

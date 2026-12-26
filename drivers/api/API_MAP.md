@@ -10,7 +10,7 @@ Dokumen ini dihasilkan secara otomatis sebagai **Single Source of Truth** peta A
 - [Agent Capabilities Hub](#agent-capabilities-hub) (2 endpoints)
 - [Agents & Tasks](#agents--tasks) (19 endpoints)
 - [Bootstrap & Version Sync](#bootstrap--version-sync) (5 endpoints)
-- [Cortex & Memory](#cortex--memory) (18 endpoints)
+- [Cortex & Memory](#cortex--memory) (20 endpoints)
 - [Event Bus & Live Stream Context](#event-bus--live-stream-context) (4 endpoints)
 - [Global Config](#global-config) (4 endpoints)
 - [Model Engine](#model-engine) (4 endpoints)
@@ -631,6 +631,21 @@ Get Cortex State
 
 ---
 
+### `POST` `/memory/cortex/tasks/resolve`
+
+Selesaikan atau hapus satu task dari active_tasks di cortex.json secara atomic + sinkron ke DB cortex_state.
+
+**Request Body (`application/json`):**
+
+- Payload Model: `CortexTaskResolvePayload`
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
 ### `POST` `/memory/cortex/transition`
 
 Update Cortex State
@@ -648,7 +663,7 @@ Update Cortex State
 
 ### `GET` `/memory/error`
 
-Membaca error traces terbaru proyek (DB error_traces + mirror error-traces.log).
+Membaca error traces terbaru proyek (DB error_traces terstruktur + mirror error-traces.log).
 
 **Parameters:**
 
@@ -656,6 +671,7 @@ Membaca error traces terbaru proyek (DB error_traces + mirror error-traces.log).
 |:---|:---:|:---:|:---:|:---|
 | `project_code` | `query` | `string` | Yes | - |
 | `limit` | `query` | `integer` | No | - |
+| `status` | `query` | `any` | No | - |
 
 **Responses:**
 
@@ -671,6 +687,21 @@ Append Error
 **Request Body (`application/json`):**
 
 - Payload Model: `LogPayload`
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `POST` `/memory/error/resolve`
+
+Tandai error trace sebagai RESOLVED di DB error_traces dan catat penutup di error-traces.log.
+
+**Request Body (`application/json`):**
+
+- Payload Model: `ErrorResolvePayload`
 
 **Responses:**
 

@@ -66,8 +66,11 @@ def install_mcp(app, api):
     home = api["LOCOMO_HOME"]
     payload_calls = {
         "semantic_ask": ("api_semantic_ask", "SemanticAskPayload"),
+        "transition_cortex": ("update_cortex_state", "CortexTransition"),
+        "resolve_cortex_task": ("resolve_cortex_task", "CortexTaskResolvePayload"),
         "append_changelog": ("append_changelog", "LogPayload"),
         "append_error_trace": ("append_error", "LogPayload"),
+        "resolve_error_trace": ("resolve_error_traces", "ErrorResolvePayload"),
         "query_memory": ("query_memory", "MemoryQuery"),
         "store_memory": ("store_memory", "MemoryStore"),
         "resolve_tool_command": ("api_resolve_tool", "ToolResolvePayload"),
@@ -188,17 +191,18 @@ def install_mcp(app, api):
             _args_sum = json.dumps(_safe_args, ensure_ascii=False)[:500]
             try:
                 from core.config import settings as _settings
-                from core.database import get_db_connection as _get_db
-                _conn = _get_db(register=False)
-                _cur = _conn.cursor()
-                _cur.execute("""
-                    INSERT INTO tool_usage_log
-                        (project_code, tool_name, agent_id, args_summary, exit_code, duration_ms, success, env_target, used_at)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP);
-                """, (p_code, f"MCP:{name}", _agent, _args_sum, 0 if _call_success else 1, _dur_ms, _call_success, _settings.LOCOMO_ENV))
-                _conn.commit()
-                _cur.close()
-                _conn.close()
+                from core.database import db_connection as _db_conn
+                with _db_conn(register=False) as _conn:
+                    _cur = _conn.cursor()
+                    try:
+                        _cur.execute("""
+                            INSERT INTO tool_usage_log
+                                (project_code, tool_name, agent_id, args_summary, exit_code, duration_ms, success, env_target, used_at)
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP);
+                        """, (p_code, f"MCP:{name}", _agent, _args_sum, 0 if _call_success else 1, _dur_ms, _call_success, _settings.LOCOMO_ENV))
+                        _conn.commit()
+                    finally:
+                        _cur.close()
             except Exception as _exc:
                 logger.debug("ignored %s", _exc)
 

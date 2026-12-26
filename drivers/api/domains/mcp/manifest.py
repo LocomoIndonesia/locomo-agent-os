@@ -32,6 +32,34 @@ MCP_MANIFEST = {
             }
         },
         {
+            "name": "transition_cortex",
+            "description": "Memperbarui fase, status, dan/atau active_tasks di cortex.json sekaligus menyinkronkan ke tabel PostgreSQL cortex_state secara atomic",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project_code": {"type": "string"},
+                    "phase": {"type": "string", "description": "Salah satu dari: TRIAGE, THINK, SYNC, ACT, REFLECT"},
+                    "status": {"type": "string", "default": "RUNNING"},
+                    "active_tasks": {"type": "array", "items": {"type": "object"}}
+                },
+                "required": ["project_code", "phase"]
+            }
+        },
+        {
+            "name": "resolve_cortex_task",
+            "description": "Menandai selesai atau menghapus satu task (berdasarkan task_id) dari active_tasks di cortex.json secara atomic dan menyinkronkan ke DB cortex_state",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project_code": {"type": "string"},
+                    "task_id": {"type": "string"},
+                    "action": {"type": "string", "default": "remove", "description": "'remove' (hapus dari active_tasks) atau 'complete' (ubah status menjadi COMPLETED)"},
+                    "note": {"type": "string"}
+                },
+                "required": ["project_code", "task_id"]
+            }
+        },
+        {
             "name": "append_changelog",
             "description": "Mencatat jejak perubahan dan penyelesaian pekerjaan ke changelog project",
             "inputSchema": {
@@ -53,6 +81,19 @@ MCP_MANIFEST = {
                     "message": {"type": "string"}
                 },
                 "required": ["project_code", "message"]
+            }
+        },
+        {
+            "name": "resolve_error_trace",
+            "description": "Menutup error trace aktif (OPEN -> RESOLVED) di DB error_traces dan menambahkan marker RESOLVED di error-traces.log",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project_code": {"type": "string"},
+                    "resolution_note": {"type": "string"},
+                    "error_id": {"type": "string", "description": "Opsional: ID error spesifik; jika dikosongkan menutup seluruh error OPEN pada proyek"}
+                },
+                "required": ["project_code", "resolution_note"]
             }
         },
         {

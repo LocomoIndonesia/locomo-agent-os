@@ -245,10 +245,37 @@ CREATE TABLE IF NOT EXISTS error_traces (
     stack_trace         TEXT,
     agent_name          VARCHAR(100),
     severity            VARCHAR(20) DEFAULT 'ERROR',  -- ERROR, WARNING, INFO
+    status              VARCHAR(20) NOT NULL DEFAULT 'OPEN',  -- OPEN, RESOLVED
+    resolved_at         TIMESTAMPTZ,
+    resolved_by         VARCHAR(100),
+    resolution_note     TEXT,
     created_at          TIMESTAMPTZ DEFAULT NOW()
 );
 
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='error_traces' AND column_name='status') THEN
+        ALTER TABLE error_traces ADD COLUMN status VARCHAR(20) NOT NULL DEFAULT 'OPEN';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='error_traces' AND column_name='resolved_at') THEN
+        ALTER TABLE error_traces ADD COLUMN resolved_at TIMESTAMPTZ;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='error_traces' AND column_name='resolved_by') THEN
+        ALTER TABLE error_traces ADD COLUMN resolved_by VARCHAR(100);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='error_traces' AND column_name='resolution_note') THEN
+        ALTER TABLE error_traces ADD COLUMN resolution_note TEXT;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='error_traces' AND column_name='severity') THEN
+        ALTER TABLE error_traces ADD COLUMN severity VARCHAR(20) DEFAULT 'ERROR';
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='error_traces' AND column_name='stack_trace') THEN
+        ALTER TABLE error_traces ADD COLUMN stack_trace TEXT;
+    END IF;
+END $$;
+
 CREATE INDEX IF NOT EXISTS idx_error_traces_project ON error_traces(project_code, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_error_traces_project_status ON error_traces(project_code, status, created_at DESC);
 
 -- ============================================================================
 -- VOICE TRACING TABLE (Telemetry)
