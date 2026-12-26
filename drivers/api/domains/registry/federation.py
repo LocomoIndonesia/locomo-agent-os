@@ -289,6 +289,19 @@ def invoke_federated_tool(
             metadata={"duration_ms": dur_ms, "upstream": svc["slug"]},
             trace_id=tid,
         )
+        try:
+            from domains.finops.service import record_finops_usage
+            record_finops_usage(
+                project_code=project_code or "_global",
+                provider="federated_service",
+                model_or_service=qualified_tool,
+                latency_ms=dur_ms,
+                outcome_status="ok",
+                agent_harness=actor_harness,
+                trace_id=tid,
+            )
+        except Exception as fin_exc:
+            logger.debug("federation finops log skipped: %s", fin_exc)
         return {
             "status": "success",
             "trace_id": tid,

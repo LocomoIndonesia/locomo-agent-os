@@ -216,6 +216,49 @@ class TestV125ControlPlane(unittest.TestCase):
         res = verify_audit_chain(limit=500)
         self.assertTrue(res["valid"], res)
 
+    def test_finops_ledger_and_hmac_webhook(self):
+        import hashlib
+        import hmac
+        from core.database import get_db_connection
+        from domains.finops.service import estimate_cost_usd, get_finops_summary, record_finops_usage
+        from domains.integrations.router import _verify_hmac_signature
+
+        # Cost estimation & ledger write/summary
+        self.assertEqual(estimate_cost_usd("ollama", 10000, 10000), 0.0)
+        self.assertGreater(estimate_cost_usd("gemini", 1_000_000, 0), 0.0)
+        proj = "_unittest_finops"
+        rec = record_finops_usage(
+            project_code=proj,
+            provider="gemini",
+            model_or_service="gemini-test",
+            tokens_in=2000,
+            tokens_out=500,
+            latency_ms=120,
+            agent_harness="unittest",
+        )
+        self.assertIsNotNone(rec)
+        try:
+            summary = get_finops_summary(project_code=proj, days=1)
+            self.assertEqual(summary["totals"]["calls"], 1)
+            self.assertEqual(summary["totals"]["tokens_in"], 2000)
+            self.assertGreater(summary["totals"]["estimated_cost_usd"], 0.0)
+        finally:
+            conn = get_db_connection(register=False)
+            try:
+                with conn.cursor() as cur:
+                    cur.execute("DELETE FROM os_finops_ledger WHERE project_code = %s;", (proj,))
+                conn.commit()
+            finally:
+                conn.close()
+
+        # HMAC-SHA256 webhook verification helper
+        raw = b'{"event":"push","project_code":"demo"}'
+        secret = "unit-test-webhook-secret"
+        good_sig = "sha256=" + hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
+        self.assertTrue(_verify_hmac_signature(raw, secret, good_sig))
+        self.assertFalse(_verify_hmac_signature(raw, secret, "sha256=deadbeef"))
+        self.assertFalse(_verify_hmac_signature(raw, secret, ""))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

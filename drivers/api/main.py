@@ -54,6 +54,7 @@ from domains.registry.router import router as registry_router
 from domains.scheduler.router import router as scheduler_router
 from domains.scheduler.engine import scheduler_loop
 from domains.system_overview import router as system_router
+from domains.finops.router import router as finops_router
 
 # Conditional import for bootstrap router (DEV only)
 if os.getenv("LOCOMO_ENV") != "production":
@@ -85,6 +86,7 @@ app.include_router(events_router)
 app.include_router(registry_router)
 app.include_router(scheduler_router)
 app.include_router(system_router)
+app.include_router(finops_router)
 
 # Conditional registration for bootstrap router (DEV only)
 if os.getenv("LOCOMO_ENV") != "production":

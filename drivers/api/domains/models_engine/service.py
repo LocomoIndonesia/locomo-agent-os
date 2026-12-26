@@ -478,6 +478,30 @@ def execute_prompt(
         target_provider = provider.lower()
         target_model = model or get_available_providers().get(target_provider, {}).get("default_model", "")
 
+    import time as _time
+    _t0 = _time.perf_counter()
+
+    def _finish(res: Dict[str, Any], used_provider: str, used_model: str) -> Dict[str, Any]:
+        try:
+            from domains.finops.service import estimate_tokens_from_text, record_finops_usage
+            dur_ms = int((_time.perf_counter() - _t0) * 1000)
+            usage = res.get("usage") if isinstance(res.get("usage"), dict) else {}
+            tin = int(usage.get("prompt_tokens") or usage.get("input_tokens") or estimate_tokens_from_text(f"{system_prompt}\n{prompt}"))
+            tout = int(usage.get("completion_tokens") or usage.get("output_tokens") or estimate_tokens_from_text(str(res.get("response") or res.get("text") or "")))
+            record_finops_usage(
+                project_code="_global",
+                provider=used_provider,
+                model_or_service=used_model or used_provider,
+                tokens_in=tin,
+                tokens_out=tout,
+                latency_ms=dur_ms,
+                outcome_status=str(res.get("status") or "ok"),
+                agent_harness="models_engine",
+            )
+        except Exception as fin_exc:
+            logger.debug("models_engine finops log skipped: %s", fin_exc)
+        return res
+
     result = None
 
     if target_provider == "openrouter":
@@ -520,27 +544,27 @@ def execute_prompt(
             fb_res = call_nvidia(prompt, system_prompt, "nvidia/nemotron-3.5-lightning-30b-a3b", keys["nvidia_api_key"], base_url, temperature, max_tokens)
             if fb_res.get("status") == "success":
                 fb_res["fallback_from"] = f"{target_provider}:{target_model}"
-                return fb_res
+                return _finish(fb_res, "nvidia", "nvidia/nemotron-3.5-lightning-30b-a3b")
 
         # 2. Coba OpenRouter jika tersedia
         if target_provider != "openrouter" and keys.get("openrouter_api_key"):
             fb_res = call_openrouter(prompt, system_prompt, "google/gemini-3.7-flash", keys["openrouter_api_key"], temperature, max_tokens)
             if fb_res.get("status") == "success":
                 fb_res["fallback_from"] = f"{target_provider}:{target_model}"
-                return fb_res
+                return _finish(fb_res, "openrouter", "google/gemini-3.7-flash")
 
         # 3. Coba Gemini Direct
         if target_provider != "gemini" and keys.get("gemini_api_key"):
             fb_res = call_gemini(prompt, system_prompt, settings.DEFAULT_GEMINI_MODEL, keys["gemini_api_key"], temperature, max_tokens)
             if fb_res.get("status") == "success":
                 fb_res["fallback_from"] = f"{target_provider}:{target_model}"
-                return fb_res
+                return _finish(fb_res, "gemini", settings.DEFAULT_GEMINI_MODEL)
 
         # 4. Fallback Terakhir: Ollama lokal
         if target_provider != "ollama":
             fb_res = call_ollama(prompt, system_prompt, settings.DEFAULT_OLLAMA_LLM_MODEL, DEFAULT_OLLAMA_URL, temperature)
             if fb_res.get("status") == "success":
                 fb_res["fallback_from"] = f"{target_provider}:{target_model}"
-                return fb_res
+                return _finish(fb_res, "ollama", settings.DEFAULT_OLLAMA_LLM_MODEL)
 
-    return result
+    return _finish(result, target_provider, target_model)

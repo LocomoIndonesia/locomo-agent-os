@@ -1,5 +1,14 @@
+import hashlib
+import hmac
+import json
+import os
+import re
 from fastapi import APIRouter, HTTPException, Query, Request
 from typing import Optional, List, Dict, Any
+
+from core.audit_chain import record_audit_event
+from core.dlp import scrub_mcp_args_for_log
+from domains.events.service import emit_event
 
 from domains.integrations.models import (
     IntegrationRegister, IntegrationCredentialSet, IntegrationEventCreate, WebhookInboundPayload
@@ -55,14 +64,88 @@ def api_record_event(integration_id: str, data: IntegrationEventCreate):
     recorded = record_integration_event(integration_id, data.dict())
     return {"status": "success", "event": recorded}
 
+_SAFE_WEBHOOK_SERVICE_RE = re.compile(r"^[a-z0-9][a-z0-9_\-]{0,63}$")
+
+
+def _resolve_webhook_secret(service_name: str) -> str:
+    env_specific = f"LOCOMO_WEBHOOK_SECRET_{service_name.upper().replace('-', '_')}"
+    return (os.getenv(env_specific) or os.getenv("LOCOMO_WEBHOOK_SECRET") or "").strip()
+
+
+def _verify_hmac_signature(raw_body: bytes, secret: str, header_sig: str) -> bool:
+    if not header_sig:
+        return False
+    provided = header_sig.strip()
+    if provided.lower().startswith("sha256="):
+        provided = provided[7:].strip()
+    expected = hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(provided.lower(), expected.lower())
+
+
 @router.post("/webhook/{service_name}")
-async def api_inbound_webhook(service_name: str, payload: WebhookInboundPayload, request: Request):
+async def api_inbound_webhook(service_name: str, request: Request):
     """
-    Titik masuk (Webhook Receiver) untuk event push dari pihak ketiga (GitHub, WhatsApp, Calendar push).
+    Hardened Inbound Webhook Receiver (v12.5.0 / AD-018).
+    - Verifies HMAC-SHA256 (`X-Hub-Signature-256` or `X-Locomo-Signature-256`) when
+      `LOCOMO_WEBHOOK_SECRET_<SERVICE>` or `LOCOMO_WEBHOOK_SECRET` is configured (fail-closed 401).
+    - Scrubs payload with recursive DLP before emitting to Event Bus (which triggers `event_rule` jobs).
     """
+    svc = (service_name or "").strip().lower()
+    if not _SAFE_WEBHOOK_SERVICE_RE.match(svc):
+        raise HTTPException(status_code=400, detail="Invalid webhook service_name.")
+
+    raw_body = await request.body()
+    if len(raw_body) > 1_048_576:
+        raise HTTPException(status_code=413, detail="Webhook payload exceeds 1 MiB limit.")
+
+    secret = _resolve_webhook_secret(svc)
+    sig_header = request.headers.get("X-Hub-Signature-256") or request.headers.get("X-Locomo-Signature-256") or ""
+    verified = False
+    if secret:
+        if not _verify_hmac_signature(raw_body, secret, sig_header):
+            record_audit_event(
+                action="integrations.webhook",
+                decision="deny",
+                actor_harness=f"webhook:{svc}",
+                target_ref=svc,
+                metadata={"reason": "invalid_or_missing_hmac"},
+            )
+            raise HTTPException(status_code=401, detail="Invalid or missing HMAC-SHA256 webhook signature.")
+        verified = True
+
+    try:
+        parsed = json.loads(raw_body.decode("utf-8"))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Invalid JSON webhook body.") from exc
+
+    if not isinstance(parsed, dict):
+        raise HTTPException(status_code=400, detail="Webhook JSON body must be an object.")
+
+    event_name = str(parsed.get("event") or request.headers.get("X-GitHub-Event") or "push").strip()[:100]
+    project_code = str(parsed.get("project_code") or "_global").strip()[:64]
+    raw_data = parsed.get("data") if isinstance(parsed.get("data"), dict) else parsed
+    safe_data = scrub_mcp_args_for_log(raw_data)
+
+    emitted = emit_event(
+        project_code=project_code,
+        event_type="WEBHOOK",
+        action=f"{svc}.{event_name}",
+        payload={"service": svc, "hmac_verified": verified, "data": safe_data},
+        source_agent=f"webhook:{svc}",
+    )
+    record_audit_event(
+        action="integrations.webhook",
+        decision="allow",
+        actor_harness=f"webhook:{svc}",
+        project_code=project_code,
+        target_ref=f"{svc}.{event_name}",
+        metadata={"hmac_verified": verified, "event_id": emitted.get("id")},
+    )
     return {
-        "status": "received",
-        "service": service_name,
-        "event": payload.event,
-        "action": "dispatched_to_event_router"
+        "status": "dispatched",
+        "service": svc,
+        "event": event_name,
+        "project_code": project_code,
+        "hmac_verified": verified,
+        "event_id": emitted.get("id"),
     }
