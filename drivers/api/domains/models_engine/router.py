@@ -90,7 +90,9 @@ async def api_semantic_ask(data: SemanticAskPayload):
         model=data.model,
         provider=data.provider,
         temperature=data.temperature or 0.7,
-        max_tokens=data.max_tokens or 1500
+        max_tokens=data.max_tokens or 1500,
+        project_code=data.project_code,
+        agent_harness="semantic_ask",
     )
 
     if data.save_interaction and result.get("status") == "success":

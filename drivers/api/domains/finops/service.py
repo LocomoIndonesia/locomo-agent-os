@@ -155,6 +155,27 @@ def list_finops_ledger(
         conn.close()
 
 
+def _parse_daily_budget_usd() -> Optional[float]:
+    raw = os.getenv("LOCOMO_DAILY_BUDGET_USD", "").strip()
+    if not raw:
+        return None
+    try:
+        val = float(raw)
+        return val if val >= 0 else None
+    except ValueError:
+        logger.warning("Invalid LOCOMO_DAILY_BUDGET_USD='%s'; ignoring cap.", raw)
+        return None
+
+
+def is_daily_budget_exceeded(project_code: Optional[str] = None) -> tuple[bool, Optional[float], float]:
+    cap = _parse_daily_budget_usd()
+    if cap is None:
+        return False, None, 0.0
+    summary = get_finops_summary(project_code=project_code, days=1)
+    spent = float(summary["totals"]["estimated_cost_usd"])
+    return spent >= cap, cap, spent
+
+
 def get_finops_summary(project_code: Optional[str] = None, days: int = 1) -> dict[str, Any]:
     safe_days = max(1, min(days, 365))
     clauses = ["created_at >= NOW() - make_interval(days => %s)"]
@@ -205,8 +226,7 @@ def get_finops_summary(project_code: Optional[str] = None, days: int = 1) -> dic
     finally:
         conn.close()
 
-    daily_cap_raw = os.getenv("LOCOMO_DAILY_BUDGET_USD", "").strip()
-    daily_cap = float(daily_cap_raw) if daily_cap_raw else None
+    daily_cap = _parse_daily_budget_usd()
     total_cost = float(totals[3])
     return {
         "status": "success",

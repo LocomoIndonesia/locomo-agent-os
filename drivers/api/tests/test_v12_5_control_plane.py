@@ -259,6 +259,20 @@ class TestV125ControlPlane(unittest.TestCase):
         self.assertFalse(_verify_hmac_signature(raw, secret, "sha256=deadbeef"))
         self.assertFalse(_verify_hmac_signature(raw, secret, ""))
 
+        # Invalid LOCOMO_DAILY_BUDGET_USD must not raise 500
+        from domains.finops.service import _parse_daily_budget_usd
+        orig_cap = os.environ.get("LOCOMO_DAILY_BUDGET_USD")
+        try:
+            os.environ["LOCOMO_DAILY_BUDGET_USD"] = "$5-invalid"
+            self.assertIsNone(_parse_daily_budget_usd())
+            os.environ["LOCOMO_DAILY_BUDGET_USD"] = "12.50"
+            self.assertEqual(_parse_daily_budget_usd(), 12.5)
+        finally:
+            if orig_cap is None:
+                os.environ.pop("LOCOMO_DAILY_BUDGET_USD", None)
+            else:
+                os.environ["LOCOMO_DAILY_BUDGET_USD"] = orig_cap
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

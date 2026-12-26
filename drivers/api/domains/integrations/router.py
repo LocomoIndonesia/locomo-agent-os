@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from typing import Optional, List, Dict, Any
 
 from core.audit_chain import record_audit_event
+from core.config import settings
 from core.dlp import scrub_mcp_args_for_log
 from domains.events.service import emit_event
 
@@ -101,6 +102,19 @@ async def api_inbound_webhook(service_name: str, request: Request):
     secret = _resolve_webhook_secret(svc)
     sig_header = request.headers.get("X-Hub-Signature-256") or request.headers.get("X-Locomo-Signature-256") or ""
     verified = False
+    require_hmac = (settings.LOCOMO_ENV == "production") or (os.getenv("LOCOMO_WEBHOOK_REQUIRE_HMAC", "").strip() == "1")
+    if require_hmac and not secret:
+        record_audit_event(
+            action="integrations.webhook",
+            decision="deny",
+            actor_harness=f"webhook:{svc}",
+            target_ref=svc,
+            metadata={"reason": "webhook_secret_not_configured"},
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Webhook rejected (fail-closed): LOCOMO_WEBHOOK_SECRET is not configured.",
+        )
     if secret:
         if not _verify_hmac_signature(raw_body, secret, sig_header):
             record_audit_event(

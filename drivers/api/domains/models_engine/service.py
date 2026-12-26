@@ -465,12 +465,28 @@ def execute_prompt(
     model: Optional[str] = None,
     provider: Optional[str] = None,
     temperature: float = 0.7,
-    max_tokens: int = 1000
+    max_tokens: int = 1000,
+    project_code: Optional[str] = None,
+    agent_harness: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Eksekusi prompt multi-provider dengan fallback otomatis.
     """
     keys = get_api_keys()
+    eff_project = project_code or "_global"
+    eff_agent = agent_harness or "models_engine"
+
+    if os.getenv("LOCOMO_ENFORCE_BUDGET", "").strip() == "1":
+        try:
+            from domains.finops.service import is_daily_budget_exceeded
+            exceeded, cap, spent = is_daily_budget_exceeded(project_code=project_code)
+            if exceeded:
+                return {
+                    "status": "error",
+                    "message": f"Daily FinOps budget exceeded (spent=${spent:.4f} >= cap=${cap:.4f}).",
+                }
+        except Exception as b_exc:
+            logger.debug("budget check skipped: %s", b_exc)
 
     if not provider:
         target_provider, target_model = auto_detect_provider(model)
@@ -489,14 +505,14 @@ def execute_prompt(
             tin = int(usage.get("prompt_tokens") or usage.get("input_tokens") or estimate_tokens_from_text(f"{system_prompt}\n{prompt}"))
             tout = int(usage.get("completion_tokens") or usage.get("output_tokens") or estimate_tokens_from_text(str(res.get("response") or res.get("text") or "")))
             record_finops_usage(
-                project_code="_global",
+                project_code=eff_project,
                 provider=used_provider,
                 model_or_service=used_model or used_provider,
                 tokens_in=tin,
                 tokens_out=tout,
                 latency_ms=dur_ms,
                 outcome_status=str(res.get("status") or "ok"),
-                agent_harness="models_engine",
+                agent_harness=eff_agent,
             )
         except Exception as fin_exc:
             logger.debug("models_engine finops log skipped: %s", fin_exc)
@@ -536,8 +552,9 @@ def execute_prompt(
     else:
         return {"status": "error", "message": f"Provider '{target_provider}' tidak dikenal."}
 
-    # Auto-Fallback Chain jika primary provider gagal
+    # Auto-Fallback Chain jika primary provider gagal (record failed primary first)
     if result.get("status") == "error":
+        _finish(result, target_provider, target_model)
         # 1. Coba Nvidia Nemotron Lightning jika bukan provider utama
         if target_provider != "nvidia" and keys.get("nvidia_api_key"):
             base_url = keys.get("nvidia_base_url", "https://integrate.api.nvidia.com/v1")

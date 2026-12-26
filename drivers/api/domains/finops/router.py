@@ -13,7 +13,7 @@ router = APIRouter(prefix="/finops", tags=["OS AI FinOps & Budgets"])
 
 @router.get("/summary")
 def api_finops_summary(
-    project_code: Optional[str] = Query(default=None),
+    project_code: Optional[str] = Query(default=None, pattern=r"^[A-Za-z0-9_][A-Za-z0-9_. -]{0,63}$"),
     days: int = Query(default=1, ge=1, le=365),
 ):
     return get_finops_summary(project_code=project_code, days=days)
@@ -21,8 +21,8 @@ def api_finops_summary(
 
 @router.get("/ledger")
 def api_finops_ledger(
-    project_code: Optional[str] = Query(default=None),
-    provider: Optional[str] = Query(default=None),
+    project_code: Optional[str] = Query(default=None, pattern=r"^[A-Za-z0-9_][A-Za-z0-9_. -]{0,63}$"),
+    provider: Optional[str] = Query(default=None, max_length=40),
     limit: int = Query(default=50, ge=1, le=500),
 ):
     items = list_finops_ledger(project_code=project_code, provider=provider, limit=limit)
