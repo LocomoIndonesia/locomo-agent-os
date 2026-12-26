@@ -74,6 +74,19 @@ def emit_event(
     except Exception as e:
         print(f"[Event Bus Warning] Gagal menyimpan event ke DB: {e}")
 
+    # Trigger any matching `event_rule` scheduler jobs (skip recursion sources)
+    if event_type not in ("SCHEDULER_NOTIFY", "TOOL_CALL"):
+        try:
+            from domains.scheduler.engine import dispatch_event_rules
+            dispatch_event_rules(
+                event_type=event_type,
+                action=action,
+                project_code=project_code,
+                payload=data,
+            )
+        except Exception as exc:
+            logger.debug("event_rule dispatch skipped: %s", exc)
+
     return event_record
 
 def get_active_event_window(project_code: str, limit: int = 20, task_id: Optional[str] = None) -> List[Dict[str, Any]]:

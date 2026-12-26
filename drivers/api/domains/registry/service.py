@@ -14,9 +14,18 @@ import httpx
 from core.audit_chain import record_audit_event
 from core.config import settings
 from core.database import get_db_connection
-from core.policy import PolicyViolation, validate_auth_ref, validate_service_base_url
+from core.policy import (
+    PolicyViolation,
+    assert_resolved_host_safe,
+    check_tool_permission,
+    validate_auth_header,
+    validate_auth_ref,
+    validate_endpoint_path,
+    validate_service_base_url,
+)
 
 logger = logging.getLogger(__name__)
+MAX_UPSTREAM_RESPONSE_BYTES = 2 * 1024 * 1024  # 2 MiB safety cap
 
 
 def _emit_registry_event(action: str, payload: dict[str, Any], actor: str = "registry") -> None:
@@ -145,8 +154,12 @@ _SERVICE_COLS = """
 
 def register_service(data: dict[str, Any], actor: str = "api") -> dict[str, Any]:
     base_url = validate_service_base_url(data["base_url"])
+    mcp_ep = validate_endpoint_path(data.get("mcp_endpoint") or "/mcp", "mcp_endpoint")
+    manifest_ep = validate_endpoint_path(data.get("manifest_endpoint") or "/mcp/manifest", "manifest_endpoint")
+    health_ep = validate_endpoint_path(data.get("health_endpoint") or "/health", "health_endpoint")
     auth_mode = data.get("auth_mode", "none")
     auth_ref = validate_auth_ref(auth_mode, data.get("auth_ref"))
+    auth_header, auth_prefix = validate_auth_header(data.get("auth_header"), data.get("auth_prefix"))
     ns_prefix = (data.get("namespace_prefix") or data["slug"]).strip().lower()
 
     conn = get_db_connection(register=False)
@@ -178,13 +191,13 @@ def register_service(data: dict[str, Any], actor: str = "api") -> dict[str, Any]
                     data.get("version", "0.0.0"),
                     data.get("transport_protocol", "mcp_streamable_http"),
                     base_url,
-                    data.get("mcp_endpoint") or "/mcp",
-                    data.get("manifest_endpoint") or "/mcp/manifest",
-                    data.get("health_endpoint") or "/health",
+                    mcp_ep,
+                    manifest_ep,
+                    health_ep,
                     int(data.get("timeout_ms", 30000)),
                     auth_mode,
-                    data.get("auth_header") or "Authorization",
-                    data.get("auth_prefix") if data.get("auth_prefix") is not None else "Bearer ",
+                    auth_header,
+                    auth_prefix,
                     auth_ref,
                     ns_prefix,
                     bool(data.get("deduplicate_prefix", True)),
@@ -264,9 +277,22 @@ def update_service(slug: str, updates: dict[str, Any], actor: str = "api") -> Op
     fields: list[str] = []
     params: list[Any] = []
 
+    base_url_changed = False
     if updates.get("base_url") is not None:
+        new_base_url = validate_service_base_url(updates["base_url"])
         fields.append("base_url = %s")
-        params.append(validate_service_base_url(updates["base_url"]))
+        params.append(new_base_url)
+        if new_base_url != svc["base_url"]:
+            base_url_changed = True
+            # Security invariant (OWASP MCP03): changing upstream URL requires re-pin & re-approval.
+            fields.extend(
+                [
+                    "schema_sha256 = NULL",
+                    "pending_schema_sha256 = NULL",
+                    "pending_manifest_json = NULL",
+                    "status = 'PENDING_APPROVAL'",
+                ]
+            )
 
     next_auth_mode = updates.get("auth_mode") or svc["auth_mode"]
     if updates.get("auth_mode") is not None or "auth_ref" in updates:
@@ -277,10 +303,24 @@ def update_service(slug: str, updates: dict[str, Any], actor: str = "api") -> Op
         fields.append("auth_ref = %s")
         params.append(validated_ref)
 
-    for col in ("display_name", "timeout_ms", "auth_header", "auth_prefix", "expose_mode", "status"):
+    if updates.get("auth_header") is not None or updates.get("auth_prefix") is not None:
+        hdr, pfx = validate_auth_header(
+            updates.get("auth_header") if updates.get("auth_header") is not None else svc["auth_header"],
+            updates.get("auth_prefix") if updates.get("auth_prefix") is not None else svc["auth_prefix"],
+        )
+        fields.append("auth_header = %s")
+        params.append(hdr)
+        fields.append("auth_prefix = %s")
+        params.append(pfx)
+
+    for col in ("display_name", "timeout_ms", "expose_mode"):
         if updates.get(col) is not None:
             fields.append(f"{col} = %s")
             params.append(updates[col])
+
+    if updates.get("status") is not None and not base_url_changed:
+        fields.append("status = %s")
+        params.append(updates["status"])
 
     if updates.get("security_policy") is not None:
         fields.append("security_policy = %s::jsonb")
@@ -351,28 +391,40 @@ def approve_service(
     next_pending = None if approve_pending_schema else svc["pending_schema_sha256"]
     next_status = "ACTIVE" if activate else svc["status"]
     next_expose = expose_mode or svc["expose_mode"]
+    pending_manifest: Optional[dict[str, Any]] = None
 
     conn = get_db_connection(register=False)
     try:
         with conn.cursor() as cur:
+            if approve_pending_schema:
+                cur.execute("SELECT pending_manifest_json FROM os_service_registry WHERE slug = %s;", (slug,))
+                pm_row = cur.fetchone()
+                if pm_row and isinstance(pm_row[0], dict):
+                    pending_manifest = pm_row[0]
             cur.execute(
                 f"""
                 UPDATE os_service_registry
                 SET schema_sha256 = %s,
                     pending_schema_sha256 = %s,
+                    pending_manifest_json = CASE WHEN %s THEN NULL ELSE pending_manifest_json END,
                     status = %s,
                     expose_mode = %s,
                     updated_at = NOW()
                 WHERE slug = %s
                 RETURNING {_SERVICE_COLS};
                 """,
-                (next_hash, next_pending, next_status, next_expose, slug),
+                (next_hash, next_pending, approve_pending_schema, next_status, next_expose, slug),
             )
             row = cur.fetchone()
         conn.commit()
         updated = _row_to_service(row) if row else None
     finally:
         conn.close()
+
+    # Apply queued pending manifest snapshot straight into tool cache so approved schema takes effect immediately.
+    if updated and approve_pending_schema and pending_manifest:
+        apply_manifest_sync(slug, pending_manifest, actor=actor, force_reembed=True)
+        updated = get_service_by_slug(slug)
 
     if updated:
         record_audit_event(
@@ -390,8 +442,12 @@ def apply_manifest_sync(
     slug: str,
     manifest: dict[str, Any],
     actor: str = "registry",
+    force_reembed: bool = False,
 ) -> dict[str, Any]:
-    """Pin manifest schema_sha256, detect drift (quarantine on mismatch), and cache tools."""
+    """Pin manifest schema_sha256, detect drift (quarantine on mismatch), and cache tools.
+
+    Skips Ollama re-embedding when schema_sha256 is unchanged (saves CPU on periodic drift checks).
+    """
     svc = get_service_by_slug(slug)
     if not svc:
         raise KeyError(f"Service '{slug}' not found")
@@ -404,22 +460,24 @@ def apply_manifest_sync(
     old_hash = svc["schema_sha256"]
     version = str(manifest.get("version") or svc["version"])
     drifted = bool(old_hash and old_hash != new_hash)
+    unchanged = bool(old_hash and old_hash == new_hash and not force_reembed)
 
     conn = get_db_connection(register=False)
     try:
         with conn.cursor() as cur:
             if drifted:
-                # OWASP MCP03: Freeze service into QUARANTINED when manifest mutates unexpectedly.
+                # OWASP MCP03: Freeze service into QUARANTINED and retain pending manifest for approval.
                 cur.execute(
                     """
                     UPDATE os_service_registry
                     SET pending_schema_sha256 = %s,
+                        pending_manifest_json = %s::jsonb,
                         status = 'QUARANTINED',
                         last_synced_at = NOW(),
                         updated_at = NOW()
                     WHERE id = %s;
                     """,
-                    (new_hash, svc["id"]),
+                    (new_hash, json.dumps(manifest, ensure_ascii=False), svc["id"]),
                 )
                 conn.commit()
                 record_audit_event(
@@ -443,12 +501,34 @@ def apply_manifest_sync(
                     "tool_count": len(tools),
                 }
 
-            # Initial sync (or unchanged hash): update manifest & cache tools
+            if unchanged:
+                cur.execute(
+                    "SELECT COUNT(*) FROM os_service_tools_cache WHERE service_id = %s AND embedding_v2 IS NOT NULL;",
+                    (svc["id"],),
+                )
+                emb_existing = int(cur.fetchone()[0])
+                if emb_existing == len(tools) and len(tools) > 0:
+                    cur.execute(
+                        "UPDATE os_service_registry SET last_synced_at = NOW(), updated_at = NOW() WHERE id = %s;",
+                        (svc["id"],),
+                    )
+                    conn.commit()
+                    return {
+                        "status": "unchanged",
+                        "slug": slug,
+                        "version": version,
+                        "schema_sha256": new_hash,
+                        "tool_count": len(tools),
+                        "embedded_count": emb_existing,
+                    }
+
+            # Initial sync / force_reembed / missing embeddings: update manifest & cache tools
             cur.execute(
                 """
                 UPDATE os_service_registry
                 SET schema_sha256 = %s,
                     pending_schema_sha256 = NULL,
+                    pending_manifest_json = NULL,
                     version = %s,
                     manifest_json = %s::jsonb,
                     last_synced_at = NOW(),
@@ -554,18 +634,25 @@ def probe_and_record_health(slug: str) -> dict[str, Any]:
     svc = get_service_by_slug(slug)
     if not svc:
         raise KeyError(f"Service '{slug}' not found")
-    url = f"{svc['base_url'].rstrip('/')}{svc['health_endpoint'] or '/health'}"
+    ep = validate_endpoint_path(svc["health_endpoint"] or "/health", "health_endpoint")
+    url = f"{svc['base_url'].rstrip('/')}{ep}"
+    assert_resolved_host_safe(url)
     health_status = "UNREACHABLE"
     detail: dict[str, Any] = {}
     try:
-        with httpx.Client(timeout=min(10.0, svc["timeout_ms"] / 1000.0)) as client:
+        with httpx.Client(timeout=min(10.0, svc["timeout_ms"] / 1000.0), follow_redirects=False) as client:
             resp = client.get(url)
-            if resp.status_code < 400:
+            if 300 <= resp.status_code < 400:
+                health_status = f"REDIRECT_BLOCKED_{resp.status_code}"
+            elif resp.status_code < 400:
                 health_status = "HEALTHY"
-                try:
-                    detail = resp.json()
-                except Exception:
-                    detail = {"status_code": resp.status_code}
+                if len(resp.content) <= MAX_UPSTREAM_RESPONSE_BYTES:
+                    try:
+                        detail = resp.json()
+                    except Exception:
+                        detail = {"status_code": resp.status_code}
+                else:
+                    detail = {"status_code": resp.status_code, "truncated": True}
             else:
                 health_status = f"HTTP_{resp.status_code}"
     except Exception as exc:
@@ -590,16 +677,22 @@ def probe_and_record_health(slug: str) -> dict[str, Any]:
     return {"slug": slug, "health_status": health_status, "detail": detail}
 
 
-def fetch_and_sync_manifest(slug: str, actor: str = "registry") -> dict[str, Any]:
+def fetch_and_sync_manifest(slug: str, actor: str = "registry", force_reembed: bool = False) -> dict[str, Any]:
     svc = get_service_by_slug(slug)
     if not svc:
         raise KeyError(f"Service '{slug}' not found")
-    url = f"{svc['base_url'].rstrip('/')}{svc['manifest_endpoint'] or '/mcp/manifest'}"
-    with httpx.Client(timeout=svc["timeout_ms"] / 1000.0) as client:
+    ep = validate_endpoint_path(svc["manifest_endpoint"] or "/mcp/manifest", "manifest_endpoint")
+    url = f"{svc['base_url'].rstrip('/')}{ep}"
+    assert_resolved_host_safe(url)
+    with httpx.Client(timeout=svc["timeout_ms"] / 1000.0, follow_redirects=False) as client:
         resp = client.get(url)
+        if 300 <= resp.status_code < 400:
+            raise PolicyViolation("REDIRECT_BLOCKED", f"Redirect HTTP {resp.status_code} diblokir saat sync manifest.")
         resp.raise_for_status()
+        if len(resp.content) > MAX_UPSTREAM_RESPONSE_BYTES:
+            raise PolicyViolation("MANIFEST_TOO_LARGE", "Ukuran manifest melebihi batas maksimum 2 MiB.")
         manifest = resp.json()
-    return apply_manifest_sync(slug, manifest, actor=actor)
+    return apply_manifest_sync(slug, manifest, actor=actor, force_reembed=force_reembed)
 
 
 def upsert_binding(slug: str, data: dict[str, Any], actor: str = "api") -> dict[str, Any]:
@@ -806,7 +899,7 @@ def discover_tools(
             if q_vec_literal:
                 cur.execute(
                     f"""
-                    SELECT s.slug, t.qualified_tool_name, t.original_tool_name, t.description,
+                    SELECT s.id, s.slug, t.qualified_tool_name, t.original_tool_name, t.description,
                            t.input_schema, t.read_only_hint,
                            CASE WHEN t.embedding_v2 IS NOT NULL
                                 THEN (1.0 - (t.embedding_v2 <=> %s::vector))
@@ -821,7 +914,7 @@ def discover_tools(
             else:
                 cur.execute(
                     f"""
-                    SELECT s.slug, t.qualified_tool_name, t.original_tool_name, t.description,
+                    SELECT s.id, s.slug, t.qualified_tool_name, t.original_tool_name, t.description,
                            t.input_schema, t.read_only_hint, 0.0 AS sem_score
                     FROM os_service_tools_cache t
                     JOIN os_service_registry s ON s.id = t.service_id
@@ -830,12 +923,42 @@ def discover_tools(
                     tuple(params),
                 )
             rows = cur.fetchall()
+
+            # Zero-bleed binding enforcement during discovery when project_code is given.
+            binding_map: Optional[dict[str, tuple[list[str], list[str], bool]]] = None
+            if project_code:
+                cur.execute(
+                    """
+                    SELECT service_id, project_code, allowed_tools, denied_tools, is_enabled
+                    FROM os_project_service_bindings
+                    WHERE project_code IN (%s, '*')
+                    ORDER BY CASE WHEN project_code = %s THEN 0 ELSE 1 END;
+                    """,
+                    (project_code, project_code),
+                )
+                binding_map = {}
+                for b_svc_id, _bp, b_allow, b_deny, b_en in cur.fetchall():
+                    key = str(b_svc_id)
+                    if key not in binding_map:
+                        binding_map[key] = (
+                            b_allow if isinstance(b_allow, list) else [],
+                            b_deny if isinstance(b_deny, list) else [],
+                            bool(b_en),
+                        )
     finally:
         conn.close()
 
     scored: list[tuple[float, dict[str, Any]]] = []
     for r in rows:
-        slug, qual, orig, desc, schema, ro, sem_score = r
+        svc_uuid, slug, qual, orig, desc, schema, ro, sem_score = r
+        if binding_map is not None:
+            b = binding_map.get(str(svc_uuid))
+            if not b or not b[2]:
+                continue
+            try:
+                check_tool_permission(orig, qual, b[0], b[1])
+            except PolicyViolation:
+                continue
         haystack = f"{slug} {qual} {orig} {desc}".lower()
         lex_hits = sum(1 for tok in tokens if tok in haystack)
         lex_score = (lex_hits / len(tokens)) if tokens else 0.0

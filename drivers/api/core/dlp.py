@@ -52,9 +52,27 @@ def scrub_dlp_text(text: str) -> str:
     return out
 
 
-def scrub_mcp_args_for_log(args: dict[str, Any]) -> dict[str, str]:
-    """Sanitize MCP call arguments before writing to tool_usage_log or live_stream."""
-    safe: dict[str, str] = {}
+def _scrub_mcp_value(val: Any, depth: int = 0) -> Any:
+    """Recursively redact sensitive keys and secret patterns in nested MCP args."""
+    if depth > 6:
+        return "[TRUNCATED:DEPTH]"
+    if isinstance(val, dict):
+        cleaned: dict[str, Any] = {}
+        for k, v in val.items():
+            kl = str(k).lower()
+            if any(bad in kl for bad in SENSITIVE_ARG_KEYS):
+                cleaned[str(k)] = DLP_REDACTED
+            else:
+                cleaned[str(k)] = _scrub_mcp_value(v, depth + 1)
+        return cleaned
+    if isinstance(val, (list, tuple)):
+        return [_scrub_mcp_value(item, depth + 1) for item in val[:50]]
+    return scrub_dlp_text(str(val))[:160]
+
+
+def scrub_mcp_args_for_log(args: dict[str, Any]) -> dict[str, Any]:
+    """Sanitize MCP call arguments recursively before writing to tool_usage_log or live_stream."""
+    safe: dict[str, Any] = {}
     for k, v in args.items():
         if k == "project_code":
             continue
@@ -62,5 +80,5 @@ def scrub_mcp_args_for_log(args: dict[str, Any]) -> dict[str, str]:
         if any(bad in kl for bad in SENSITIVE_ARG_KEYS):
             safe[str(k)] = DLP_REDACTED
         else:
-            safe[str(k)] = scrub_dlp_text(str(v))[:160]
+            safe[str(k)] = _scrub_mcp_value(v, 1)
     return safe

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
+import socket
 import threading
 import time
 from collections import defaultdict, deque
@@ -22,8 +23,13 @@ from core.dlp import SECRET_PATTERNS
 ENV_REF_RE = re.compile(r"^env:[A-Z_][A-Z0-9_]{2,127}$")
 FILE_REF_RE = re.compile(r"^file:/[A-Za-z0-9._/\-]{2,190}$")
 OAUTH_REF_RE = re.compile(r"^oauth2:[A-Za-z0-9._\-]{2,120}$")
+ENDPOINT_PATH_RE = re.compile(r"^/[A-Za-z0-9._/\-]{0,199}$")
+HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9\-]{1,64}$")
 
 ALLOWED_SCHEMES = frozenset({"http", "https"})
+BLOCKED_AUTH_HEADERS = frozenset(
+    {"host", "content-length", "transfer-encoding", "connection", "cookie", "set-cookie", "origin", "referer"}
+)
 BLOCKED_METADATA_HOSTS = frozenset(
     {
         "169.254.169.254",
@@ -110,13 +116,73 @@ def validate_service_base_url(base_url: str) -> str:
                 f"Alamat link-local '{host}' diblokir oleh policy keamanan.",
             )
     except ValueError:
-        pass
+        # Non-IP hostname (e.g. Docker DNS name); validated further at connect time via DNS check.
+        _ = host
     if parsed.username or parsed.password:
         raise PolicyViolation(
             "URL_CREDENTIALS_FORBIDDEN",
             "Dilarang menyertakan username:password di dalam base_url.",
         )
     return raw
+
+
+def assert_resolved_host_safe(url: str) -> None:
+    """Resolve DNS at connect time to defend against DNS rebinding to metadata/link-local IPs."""
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if not host:
+        raise PolicyViolation("INVALID_SERVICE_URL", "Hostname tidak valid.")
+    if host in BLOCKED_METADATA_HOSTS:
+        raise PolicyViolation("SSRF_METADATA_BLOCKED", f"Host metadata cloud '{host}' diblokir.")
+    try:
+        infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), proto=socket.IPPROTO_TCP)
+    except OSError:
+        # Let HTTP client report DNS/connection error naturally.
+        return
+    for info in infos:
+        ip_str = info[4][0]
+        try:
+            ip = ipaddress.ip_address(ip_str)
+            if ip.is_link_local or ip_str in BLOCKED_METADATA_HOSTS:
+                raise PolicyViolation(
+                    "SSRF_DNS_REBIND_BLOCKED",
+                    f"Hostname '{host}' resolve ke alamat link-local/metadata '{ip_str}' dan diblokir.",
+                )
+        except ValueError:
+            continue
+
+
+def validate_endpoint_path(path: Optional[str], field_name: str = "endpoint") -> str:
+    """Ensure service sub-paths start with a single `/` and cannot hijack host or traverse."""
+    clean = (path or "").strip()
+    if not clean:
+        return "/"
+    if (
+        not ENDPOINT_PATH_RE.match(clean)
+        or clean.startswith("//")
+        or ".." in clean
+        or "@" in clean
+        or "\\" in clean
+    ):
+        raise PolicyViolation(
+            "INVALID_ENDPOINT_PATH",
+            f"{field_name} harus diawali satu '/' dan bebas '..', '//', '@', spasi, atau karakter kontrol.",
+        )
+    return clean
+
+
+def validate_auth_header(header_name: Optional[str], auth_prefix: Optional[str]) -> tuple[str, str]:
+    """Reject CRLF header injection and forbidden transport headers."""
+    hdr = (header_name or "Authorization").strip()
+    if not HEADER_NAME_RE.match(hdr) or hdr.lower() in BLOCKED_AUTH_HEADERS:
+        raise PolicyViolation(
+            "INVALID_AUTH_HEADER",
+            f"auth_header '{hdr}' tidak valid atau termasuk header terlarang.",
+        )
+    pfx = "Bearer " if auth_prefix is None else auth_prefix
+    if any(ch in pfx for ch in ("\r", "\n", "\x00")) or len(pfx) > 32:
+        raise PolicyViolation("INVALID_AUTH_PREFIX", "auth_prefix mengandung karakter kontrol terlarang.")
+    return hdr, pfx
 
 
 def check_tool_permission(

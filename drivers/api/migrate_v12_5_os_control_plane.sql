@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS os_service_registry (
                           ),
     schema_sha256         VARCHAR(64),                         -- Pinned hash manifest (OWASP MCP03)
     pending_schema_sha256 VARCHAR(64),                         -- Terisi bila drift terdeteksi
+    pending_manifest_json JSONB,                               -- Snapshot manifest baru menunggu approval
     manifest_json         JSONB NOT NULL DEFAULT '{}'::jsonb,
     security_policy       JSONB NOT NULL DEFAULT '{}'::jsonb,
     last_health_status    VARCHAR(24) DEFAULT 'UNKNOWN',

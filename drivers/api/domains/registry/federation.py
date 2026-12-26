@@ -27,24 +27,30 @@ from core.database import get_db_connection
 from core.dlp import scrub_dlp_text
 from core.policy import (
     PolicyViolation,
+    assert_resolved_host_safe,
     check_service_security_policy,
     check_tool_permission,
     rate_limiter,
+    validate_auth_header,
+    validate_endpoint_path,
 )
 
 logger = logging.getLogger(__name__)
+MAX_UPSTREAM_RESPONSE_BYTES = 2 * 1024 * 1024  # 2 MiB safety cap
+_ALLOWED_SECRET_FILE_DIRS = tuple(
+    p.strip().rstrip("/")
+    for p in os.getenv("LOCOMO_SECRET_FILE_DIRS", "/run/secrets,/etc/locomo").split(",")
+    if p.strip()
+)
 
 
 def _resolve_auth_headers(service: dict[str, Any]) -> dict[str, str]:
-    """Resolve auth header strictly at runtime from env var or 0600 file."""
+    """Resolve auth header strictly at runtime from env var or 0600 non-symlink file."""
     mode = service.get("auth_mode") or "none"
     if mode == "none":
         return {}
     ref = (service.get("auth_ref") or "").strip()
-    header_name = (service.get("auth_header") or "Authorization").strip()
-    prefix = service.get("auth_prefix")
-    if prefix is None:
-        prefix = "Bearer "
+    header_name, prefix = validate_auth_header(service.get("auth_header"), service.get("auth_prefix"))
 
     secret_val = ""
     if mode in ("bearer_env_ref", "header_env_ref"):
@@ -60,17 +66,30 @@ def _resolve_auth_headers(service: dict[str, Any]) -> dict[str, str]:
     elif mode == "file_0600_ref":
         if not ref.startswith("file:"):
             raise PolicyViolation("INVALID_FILE_REF", "auth_ref harus diawali 'file:'.")
-        fpath = ref[5:]
-        if not os.path.isfile(fpath):
-            raise PolicyViolation("AUTH_FILE_MISSING", f"File auth '{fpath}' tidak ditemukan.")
-        st = os.stat(fpath)
-        if st.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+        fpath = os.path.normpath(ref[5:])
+        if not any(fpath.startswith(d + "/") for d in _ALLOWED_SECRET_FILE_DIRS):
+            raise PolicyViolation(
+                "AUTH_FILE_DIR_FORBIDDEN",
+                f"File auth harus berada di direktori aman yang diizinkan: {_ALLOWED_SECRET_FILE_DIRS}",
+            )
+        try:
+            lst = os.lstat(fpath)
+        except OSError as exc:
+            raise PolicyViolation("AUTH_FILE_MISSING", f"File auth '{fpath}' tidak ditemukan.") from exc
+        if stat.S_ISLNK(lst.st_mode) or not stat.S_ISREG(lst.st_mode):
+            raise PolicyViolation("AUTH_FILE_SYMLINK_FORBIDDEN", "Symlink atau file non-reguler ditolak untuk file_0600_ref.")
+        if lst.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
             raise PolicyViolation(
                 "AUTH_FILE_PERMISSIONS_TOO_OPEN",
                 f"File auth '{fpath}' wajib memiliki permission ketat 0600.",
             )
-        with open(fpath, "r", encoding="utf-8") as fh:
-            secret_val = fh.read().strip()
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(fpath, flags)
+        try:
+            with os.fdopen(fd, "r", encoding="utf-8") as fh:
+                secret_val = fh.read(4096).strip()
+        except Exception:
+            raise
         if not secret_val:
             raise PolicyViolation("AUTH_FILE_EMPTY", f"File auth '{fpath}' kosong.")
     else:
@@ -88,7 +107,7 @@ def _lookup_federated_target(qualified_tool: str) -> Optional[tuple[dict[str, An
                 """
                 SELECT s.id, s.service_id, s.slug, s.status, s.base_url, s.mcp_endpoint,
                        s.timeout_ms, s.auth_mode, s.auth_header, s.auth_prefix, s.auth_ref,
-                       s.security_policy, s.expose_mode, t.original_tool_name, t.is_enabled
+                       s.security_policy, s.expose_mode, t.original_tool_name, t.is_enabled, t.input_schema
                 FROM os_service_tools_cache t
                 JOIN os_service_registry s ON s.id = t.service_id
                 WHERE t.qualified_tool_name = %s;
@@ -113,6 +132,7 @@ def _lookup_federated_target(qualified_tool: str) -> Optional[tuple[dict[str, An
                 "security_policy": r[11] if isinstance(r[11], dict) else {},
                 "expose_mode": r[12],
                 "tool_enabled": bool(r[14]),
+                "input_schema": r[15] if isinstance(r[15], dict) else {},
             }
             return svc, str(r[13])
     finally:
@@ -213,17 +233,31 @@ def invoke_federated_tool(
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
         headers.update(_resolve_auth_headers(svc))
 
-        upstream_url = f"{svc['base_url'].rstrip('/')}{svc['mcp_endpoint']}"
+        ep = validate_endpoint_path(svc["mcp_endpoint"], "mcp_endpoint")
+        upstream_url = f"{svc['base_url'].rstrip('/')}{ep}"
+        assert_resolved_host_safe(upstream_url)
+
+        # Strip kernel routing meta-keys (`project_code`, `agent_name`) if not declared in upstream schema.
+        declared_props = set((svc.get("input_schema") or {}).get("properties", {}).keys())
+        upstream_args = dict(arguments or {})
+        for meta_key in ("project_code", "agent_name"):
+            if meta_key in upstream_args and meta_key not in declared_props:
+                upstream_args.pop(meta_key, None)
+
         rpc_body = {
             "jsonrpc": "2.0",
             "id": tid,
             "method": "tools/call",
-            "params": {"name": orig_tool, "arguments": arguments or {}},
+            "params": {"name": orig_tool, "arguments": upstream_args},
         }
-        with httpx.Client(timeout=svc["timeout_ms"] / 1000.0) as client:
+        with httpx.Client(timeout=svc["timeout_ms"] / 1000.0, follow_redirects=False) as client:
             resp = client.post(upstream_url, headers=headers, json=rpc_body)
 
         dur_ms = int((time.perf_counter() - t0) * 1000)
+        if 300 <= resp.status_code < 400:
+            raise PolicyViolation("REDIRECT_BLOCKED", f"Upstream redirect HTTP {resp.status_code} diblokir.")
+        if len(resp.content) > MAX_UPSTREAM_RESPONSE_BYTES:
+            raise PolicyViolation("UPSTREAM_RESPONSE_TOO_LARGE", "Response upstream melebihi batas 2 MiB.")
         if resp.status_code >= 400:
             safe_err = scrub_dlp_text(resp.text)[:500]
             record_audit_event(

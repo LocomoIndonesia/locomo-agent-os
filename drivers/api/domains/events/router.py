@@ -2,10 +2,24 @@
 """
 router.py — FastAPI Router for Live Stream Context Memory & Autonomic Event Bus (v12)
 """
-from fastapi import APIRouter, HTTPException, Request, BackgroundTasks
+import asyncio
+import json
+import math
+import re
+from collections import deque
+from fastapi import APIRouter, HTTPException, Request, BackgroundTasks, WebSocket, WebSocketDisconnect
+from fastapi.responses import StreamingResponse
 from typing import Optional, List, Dict, Any
 from domains.events.models import EventEmitPayload, CompactionPayload, EventStreamItem
 from domains.events.service import emit_event, get_active_event_window, async_compact_task_events
+
+_SAFE_PROJECT_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_. -]{0,63}$")
+
+
+def _validate_project_code(code: str) -> str:
+    if not _SAFE_PROJECT_RE.match(code or ""):
+        raise HTTPException(status_code=400, detail="Invalid project_code format.")
+    return code
 
 router = APIRouter(prefix="/events", tags=["Event Bus & Live Stream Context"])
 
@@ -50,3 +64,73 @@ def api_compact_events(data: CompactionPayload, background_tasks: BackgroundTask
         "task_id": data.task_id,
         "message": "Episodic compaction scheduled in background."
     }
+
+
+@router.get("/sse/{project_code}", summary="Real-Time SSE Event Stream (locomo.vision)")
+async def api_events_sse(
+    project_code: str,
+    request: Request,
+    max_events: int = 0,
+    poll_seconds: float = 2.0,
+):
+    """Stream recent/new events as Server-Sent Events (supports `max_events` for bounded tests)."""
+    _validate_project_code(project_code)
+    interval = 2.0 if not math.isfinite(poll_seconds) else max(0.5, min(poll_seconds, 10.0))
+
+    async def event_gen():
+        seen_order: deque[str] = deque(maxlen=500)
+        seen_ids: set[str] = set()
+        sent = 0
+        yield ": connected\n\n"
+        while True:
+            if await request.is_disconnected():
+                break
+            rows = await asyncio.to_thread(get_active_event_window, project_code, 20, None)
+            for ev in reversed(rows):
+                eid = str(ev.get("id") or f"{ev.get('created_at')}:{ev.get('action')}")
+                if eid in seen_ids:
+                    continue
+                if len(seen_order) == seen_order.maxlen:
+                    seen_ids.discard(seen_order[0])
+                seen_order.append(eid)
+                seen_ids.add(eid)
+                yield f"id: {eid}\nevent: {ev.get('event_type', 'event')}\ndata: {json.dumps(ev, ensure_ascii=False, default=str)}\n\n"
+                sent += 1
+                if max_events > 0 and sent >= max_events:
+                    return
+            if max_events > 0 and sent == 0:
+                yield f"event: heartbeat\ndata: {json.dumps({'project_code': project_code, 'sent': 0})}\n\n"
+                return
+            await asyncio.sleep(interval)
+
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.websocket("/ws/{project_code}")
+async def api_events_ws(websocket: WebSocket, project_code: str):
+    """Real-Time WebSocket Event Stream for `locomo.vision` dashboard."""
+    if not _SAFE_PROJECT_RE.match(project_code or ""):
+        await websocket.close(code=1008)
+        return
+    await websocket.accept()
+    seen_order: deque[str] = deque(maxlen=500)
+    seen_ids: set[str] = set()
+    try:
+        while True:
+            rows = await asyncio.to_thread(get_active_event_window, project_code, 20, None)
+            for ev in reversed(rows):
+                eid = str(ev.get("id") or f"{ev.get('created_at')}:{ev.get('action')}")
+                if eid in seen_ids:
+                    continue
+                if len(seen_order) == seen_order.maxlen:
+                    seen_ids.discard(seen_order[0])
+                seen_order.append(eid)
+                seen_ids.add(eid)
+                await websocket.send_json(ev)
+            await asyncio.sleep(2.0)
+    except WebSocketDisconnect:
+        return

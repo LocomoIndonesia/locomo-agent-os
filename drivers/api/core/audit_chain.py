@@ -142,16 +142,16 @@ def record_audit_event(
         if conn is not None:
             try:
                 conn.rollback()
-            except Exception:
-                pass
+            except Exception as rb_exc:
+                logger.debug("audit rollback ignored: %s", rb_exc)
         logger.warning("Failed to append os_audit_chain event '%s': %s", action, exc)
         return None
     finally:
         if conn is not None:
             try:
                 conn.close()
-            except Exception:
-                pass
+            except Exception as cl_exc:
+                logger.debug("audit close ignored: %s", cl_exc)
 
 
 def list_audit_events(
@@ -207,7 +207,8 @@ def list_audit_events(
 
 
 def verify_audit_chain(limit: int = 1000) -> dict[str, Any]:
-    """Verify hash-chain linkage and digest integrity from oldest to newest."""
+    """Verify hash-chain linkage and digest integrity for the NEWEST `limit` entries."""
+    safe_limit = max(1, min(limit, 10000))
     conn = get_db_connection(register=False)
     try:
         with conn.cursor() as cur:
@@ -215,11 +216,16 @@ def verify_audit_chain(limit: int = 1000) -> dict[str, Any]:
                 """
                 SELECT seq_id, trace_id, actor_harness, project_code, action,
                        target_ref, decision, metadata_safe, prev_hash, entry_hash, created_at
-                FROM os_audit_chain
-                ORDER BY seq_id ASC
-                LIMIT %s;
+                FROM (
+                    SELECT seq_id, trace_id, actor_harness, project_code, action,
+                           target_ref, decision, metadata_safe, prev_hash, entry_hash, created_at
+                    FROM os_audit_chain
+                    ORDER BY seq_id DESC
+                    LIMIT %s
+                ) recent
+                ORDER BY seq_id ASC;
                 """,
-                (max(1, min(limit, 10000)),),
+                (safe_limit,),
             )
             rows = cur.fetchall()
     finally:

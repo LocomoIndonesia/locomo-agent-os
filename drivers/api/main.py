@@ -51,6 +51,9 @@ from domains.productivity.router import router as productivity_router
 from domains.integrations.router import router as integrations_router
 from domains.events.router import router as events_router
 from domains.registry.router import router as registry_router
+from domains.scheduler.router import router as scheduler_router
+from domains.scheduler.engine import scheduler_loop
+from domains.system_overview import router as system_router
 
 # Conditional import for bootstrap router (DEV only)
 if os.getenv("LOCOMO_ENV") != "production":
@@ -80,6 +83,8 @@ app.include_router(productivity_router)
 app.include_router(integrations_router)
 app.include_router(events_router)
 app.include_router(registry_router)
+app.include_router(scheduler_router)
+app.include_router(system_router)
 
 # Conditional registration for bootstrap router (DEV only)
 if os.getenv("LOCOMO_ENV") != "production":
@@ -181,6 +186,7 @@ async def startup_event():
     # Jalankan background loop
     asyncio.create_task(watchdog_loop(get_db_connection, _handle_stale_task))
     asyncio.create_task(graphify_daemon_loop(get_db_connection, settings.LOCOMO_HOME, scan_interval=15))
+    asyncio.create_task(scheduler_loop(poll_seconds=10))
 
 # ── Mount Model Context Protocol (MCP) Host ───────────────────────────────────
 install_mcp(app, build_mcp_api_registry())
