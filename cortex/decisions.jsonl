@@ -1,1 +1,1 @@
-{"timestamp": "2026-06-10T06:16:00+07:00", "decision_id": "INIT", "type": "system_init", "input": {}, "output": {"action": "cortex_online", "project": "example-project"}, "confidence": 1.0}
+{"timestamp": "2026-12-26T00:00:00+00:00", "decision_id": "INIT", "type": "system_init", "input": {}, "output": {"action": "cortex_online", "project": "__global__"}, "confidence": 1.0}

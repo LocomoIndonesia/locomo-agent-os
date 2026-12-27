@@ -1,21 +1,6 @@
-#!/bin/bash
-# Locomo Agent OS - v11 Master Updater
-# Type: UPDATE (Incremental patches and fixes)
+#!/usr/bin/env bash
+# Locomo Agent OS v12.5 -- Updater Wrapper (delegates to scripts/setup_os.py)
+set -euo pipefail
 
-echo "=== Locomo Agent OS v11 - Updater ==="
-
-TARGET_DIR="$HOME/.locomo.agent"
-if [ ! -d "$TARGET_DIR" ]; then
-    echo "Error: .locomo.agent not found. Use install.sh first."
-    exit 1
-fi
-
-echo "[*] Syncing patches to $TARGET_DIR..."
-# Update scripts, API, skills, but DO NOT touch /docs, /cortex, or /brain where live memory lives
-rsync -av --exclude='docs/' --exclude='cortex/' --exclude='brain/' --exclude='scratch/' --exclude='.git/' --exclude='__pycache__/' "$(dirname "$0")/" "$TARGET_DIR/"
-
-echo "[*] Restarting Cognitive Gateway..."
-cd "$TARGET_DIR/drivers"
-docker compose -p locomo-agent-gateway restart semantic-api
-
-echo "=== Update Complete! ==="
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+exec python3 "$SCRIPT_DIR/scripts/setup_os.py" --mode update "$@"

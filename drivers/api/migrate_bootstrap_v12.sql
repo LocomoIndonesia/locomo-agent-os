@@ -68,9 +68,6 @@ CREATE TABLE IF NOT EXISTS migration_logs (
     run_id              VARCHAR(50)  -- scopes rows to one migrate() invocation
 );
 
-CREATE INDEX IF NOT EXISTS idx_migration_logs_project ON migration_logs(project_code, started_at DESC);
-CREATE INDEX IF NOT EXISTS idx_migration_logs_run ON migration_logs(project_code, run_id);
-
 -- Backfill-safe: add run_id if table pre-existed without it
 DO $$
 BEGIN
@@ -78,6 +75,9 @@ BEGIN
         ALTER TABLE migration_logs ADD COLUMN run_id VARCHAR(50);
     END IF;
 END $$;
+
+CREATE INDEX IF NOT EXISTS idx_migration_logs_project ON migration_logs(project_code, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_migration_logs_run ON migration_logs(project_code, run_id);
 
 -- ============================================================================
 -- PERFORMANCE INDEXES (Safe - only if table exists)
@@ -103,6 +103,7 @@ BEGIN
     END IF;
     
     IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name='notifications') THEN
+        ALTER TABLE notifications ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT NOW();
         CREATE INDEX IF NOT EXISTS idx_notifications_project ON notifications(project_code, created_at DESC);
         CREATE INDEX IF NOT EXISTS idx_notifications_unread ON notifications(project_code, is_read) WHERE is_read = FALSE;
     END IF;

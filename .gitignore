@@ -10,15 +10,26 @@ drivers/.env
 *secret*
 *token*
 credentials.json
+api-model-ai.key.txt
+secrets/
 
-# ── Runtime Tenant Data & Logs ─────────────────────────────────
-docs/locomo-factory/
-docs/locomo.id/
-docs/changelogs/*.log
+# ── Runtime Tenant Data, Cortex State & Logs ───────────────────
+docs/*/
+!docs/architecture/
+!docs/research/
+!docs/wiki/
+!docs/fplans/
+docs/changelogs/
+docs/_global/
+docs/_sql_backup/
 *.log
 live_stream.jsonl
 error-traces.log
 scratch/
+backups/
+models/
+openclaw-cli/
+.os_version
 *.bak
 *.backup
 
@@ -55,4 +66,3 @@ Desktop.ini
 drivers/api/query.py
 drivers/api/test_card.png
 *.pubxml
-

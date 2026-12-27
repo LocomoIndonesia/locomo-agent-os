@@ -1,24 +1,20 @@
 {
-  "schema_version": "11.0",
-  "last_updated": "2026-09-18",
-  "runtime_environment": "Tiered Execution (1. Docker, 2. WSL Native, 3. Windows Host)",
+  "schema_version": "12.5",
+  "last_updated": "2026-12-26",
+  "runtime_environment": "Tiered Execution (1. Docker, 2. WSL/Linux Native, 3. Windows Host)",
   "frameworks": {
-    "locomo-web": "Laravel 13",
-    "example-web-app": "Laravel 11",
-    "semantic-api": "Python FastAPI",
-    "frontend_canvas": "Next.js, Vercel AI SDK"
+    "gateway": "Python 3.12 + FastAPI",
+    "cli": "Python 3 Cross-Platform CLI"
   },
-  "architecture_pattern": "Central Cognitive Core (CCC) with Dual-Host Mirroring",
-  "databases": ["PostgreSQL (pgvector 768-dim)", "SQL Server (Windows Native)"],
-  "docker_services": ["pgvector-db", "semantic-api", "laravel.test"],
+  "architecture_pattern": "Central Cognitive Core (CCC) with Per-Project Isolation",
+  "databases": ["PostgreSQL 15+ (pgvector 1024-dim embedding_v2)"],
+  "docker_services": ["pgvector-db", "ollama-local", "gateway"],
   "ai_embedding_providers": [
-    "Gemini Cloud (gemini-embedding-001, 768-dim)",
-    "Ollama (Local fallback)",
-    "NVIDIA / OpenRouter"
+    "Ollama Local (qwen3-embedding:0.6b, 1024-dim)"
   ],
   "build_commands": {
-    "setup": "python3 $HOME/.locomo.agent/cli/locomo.py setup",
-    "dev": "docker compose up -d",
-    "test": "locomo test"
+    "setup": "python3 scripts/setup_os.py",
+    "dev": "docker compose -p locomo-agent-gateway -f drivers/docker-compose.yml up -d",
+    "status": "locomo status"
   }
 }

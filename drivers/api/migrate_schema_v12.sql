@@ -52,6 +52,18 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='os_projects' AND column_name='auto_migrate') THEN
         ALTER TABLE os_projects ADD COLUMN auto_migrate BOOLEAN DEFAULT TRUE;
     END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='os_projects' AND column_name='tech_stack') THEN
+        ALTER TABLE os_projects ADD COLUMN tech_stack JSONB;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='os_projects' AND column_name='last_agent') THEN
+        ALTER TABLE os_projects ADD COLUMN last_agent VARCHAR(100);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='os_projects' AND column_name='last_agent_at') THEN
+        ALTER TABLE os_projects ADD COLUMN last_agent_at TIMESTAMPTZ;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='os_projects' AND column_name='updated_at') THEN
+        ALTER TABLE os_projects ADD COLUMN updated_at TIMESTAMPTZ DEFAULT NOW();
+    END IF;
 END $$;
 
 -- ============================================================================
@@ -133,7 +145,6 @@ INSERT INTO global_agent_configs (config_key, config_value, data_type, category,
     ('voice_notification_template', 'Tugas selesai, {user_salutation}.', 'string', 'voice', 'Template for notification mode'),
     ('voice_primary_model', 'openai/gpt-4o-mini', 'string', 'voice', 'Primary LLM model for voice'),
     ('voice_fallback_model', 'google/gemini-flash-lite-latest', 'string', 'voice', 'Fallback LLM model for voice'),
-    ('voice_response_mode', 'full_readout', 'string', 'voice', 'Voice response mode'),
     ('voice_strict_wake_word_during_voip', 'true', 'boolean', 'voice', 'Strict wake word only during VoIP calls'),
     ('voice_awareness_enabled', 'true', 'boolean', 'voice', 'VoIP awareness enabled'),
     ('voice_poll_interval_seconds', '2', 'integer', 'voice', 'VoIP poll interval in seconds')
@@ -349,9 +360,11 @@ CREATE TABLE IF NOT EXISTS notifications (
     timestamp           TIMESTAMPTZ DEFAULT NOW(),
     is_read             BOOLEAN DEFAULT FALSE,
     is_private          BOOLEAN DEFAULT TRUE,  -- WhatsApp-style privacy
-    source_agent        VARCHAR(50)
+    source_agent        VARCHAR(50),
+    created_at          TIMESTAMPTZ DEFAULT NOW()
 );
 
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT NOW();
 CREATE INDEX IF NOT EXISTS idx_notifications_project ON notifications(project_code, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_notifications_unread ON notifications(project_code, is_read) WHERE is_read = FALSE;
 

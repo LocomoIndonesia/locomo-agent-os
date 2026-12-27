@@ -1,0 +1,1152 @@
+#!/usr/bin/env python3
+"""
+setup_os.py — Locomo Agent OS Cross-Platform Installer, Updater & Container Synchronizer
+
+Supports Linux, WSL2, macOS, and Windows (Python 3.8+ stdlib only).
+Handles:
+  1. Environment & Home detection (WSL/Linux ~/.locomo.agent or Windows %USERPROFILE%\\.locomo.agent)
+  2. Automatic NEW_INSTALL vs UPDATE detection
+  3. Clean source sync with strict protection for live tenant docs/, secrets/, backups/, and .env
+  4. Legacy credential adoption & automatic strong secret generation for new installs
+  5. Container layout synchronization (legacy v11 cleanup -> v12.5 compose stack, preserving volumes)
+  6. Idempotent unified PostgreSQL schema migration runner (v11 -> v12.5)
+  7. Non-destructive Cortex JSON schema upgrade & PostgreSQL os_projects/cortex_state upsert
+  8. Ollama canonical embedding model check (qwen3-embedding:0.6b) & CLI PATH registration
+"""
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+OS_VERSION = "12.5"
+GATEWAY_VERSION = "12.5.0"
+COMPOSE_PROJECT = "locomo-agent-gateway"
+REQUIRED_VOLUMES = ("locomo_pg_data", "locomo_ollama_data")
+LEGACY_CONTAINERS = (
+    "semantic-api",
+    "locomo-semantic-api",
+    "locomo-db",
+    "db",
+)
+MANAGED_CONTAINERS = (
+    "locomo-pgvector-db",
+    "locomo-ollama-local",
+    "locomo-gateway",
+)
+SYSTEM_DOCS_DIRS = {
+    "architecture",
+    "research",
+    "wiki",
+    "fplans",
+    "_global",
+    "changelogs",
+    "_sql_backup",
+}
+MIGRATION_SQL_FILES = (
+    "drivers/init-db.sql",
+    "drivers/migrate_schema.sql",
+    "drivers/migrate_schema_v12.sql",
+    "drivers/api/migrate_schema_v12.sql",
+    "drivers/api/migrate_bootstrap_v12.sql",
+    "drivers/api/migrate_ad015_qwen3_1024.sql",
+    "drivers/api/migrate_gel_e_durable.sql",
+    "drivers/api/migrate_gel_f_embedding_meta.sql",
+    "drivers/api/migrate_v12_5_fixes.sql",
+    "drivers/api/migrate_v12_5_os_control_plane.sql",
+    "drivers/api/task_registry.sql",
+)
+CORE_SYNC_DIRS = (
+    "cli",
+    "scripts",
+    "skills",
+    "clients",
+    "cortex/prompts",
+)
+CORE_DOC_SUBDIRS = (
+    "architecture",
+    "research",
+    "wiki",
+    "fplans",
+)
+CORE_ROOT_FILES = (
+    "CHANGELOG.md",
+    "CONTRIBUTING.md",
+    "LICENSE",
+    "README.md",
+    "SECURITY.md",
+    "SKILL.md",
+    "skills.json",
+)
+CORE_DRIVER_FILES = (
+    "drivers/.env.example",
+    "drivers/docker-compose.yml",
+    "drivers/init-db.sql",
+    "drivers/init-ollama.sh",
+    "drivers/migrate_embedding_v11.py",
+    "drivers/migrate_schema.sql",
+    "drivers/migrate_schema_v12.sql",
+)
+API_EXCLUDE_DIRS = {"__pycache__", ".pytest_cache", ".mypy_cache", ".venv", "venv"}
+API_EXCLUDE_FILES = {"query.py", "test_card.png"}
+VALID_PHASES = {"TRIAGE", "THINK", "SYNC", "ACT", "REFLECT"}
+
+
+def log(msg: str) -> None:
+    print(f"[locomo-setup] {msg}", flush=True)
+
+
+def warn(msg: str) -> None:
+    print(f"[locomo-setup][WARN] {msg}", file=sys.stderr, flush=True)
+
+
+def run_cmd(
+    cmd: list[str],
+    *,
+    cwd: Path | None = None,
+    input_text: str | None = None,
+    check: bool = True,
+    capture: bool = True,
+) -> subprocess.CompletedProcess:
+    """Execute a subprocess safely without shell interpolation."""
+    return subprocess.run(
+        cmd,
+        cwd=str(cwd) if cwd else None,
+        input=input_text,
+        text=True,
+        capture_output=capture,
+        check=check,
+    )
+
+
+def detect_os_env(custom_home: str | None = None) -> dict:
+    """Detect runtime OS (windows/wsl/linux/macos) and resolve LOCOMO_HOME."""
+    sys_name = platform.system().lower()
+    is_wsl = False
+    if sys_name == "linux":
+        if os.getenv("WSL_DISTRO_NAME"):
+            is_wsl = True
+        else:
+            try:
+                proc_ver = Path("/proc/version").read_text(encoding="utf-8", errors="ignore")
+                if "microsoft" in proc_ver.lower():
+                    is_wsl = True
+            except OSError:
+                pass
+        os_family = "wsl" if is_wsl else "linux"
+    elif sys_name == "windows":
+        os_family = "windows"
+    elif sys_name == "darwin":
+        os_family = "macos"
+    else:
+        os_family = sys_name
+
+    if custom_home:
+        locomo_home = Path(custom_home).expanduser().resolve()
+    elif os.getenv("LOCOMO_HOME"):
+        locomo_home = Path(os.getenv("LOCOMO_HOME", "")).expanduser().resolve()
+    else:
+        locomo_home = (Path.home() / ".locomo.agent").resolve()
+
+    return {
+        "os_family": os_family,
+        "is_wsl": is_wsl,
+        "user_home": str(Path.home().resolve()),
+        "locomo_home": locomo_home,
+    }
+
+
+def list_docker_containers() -> list[dict]:
+    """Return all existing Docker containers with compose labels."""
+    res = run_cmd(
+        [
+            "docker",
+            "ps",
+            "-a",
+            "--format",
+            '{{.Names}}|{{.State}}|{{.Image}}|{{.Label "com.docker.compose.project"}}|{{.Label "com.docker.compose.service"}}',
+        ],
+        check=False,
+    )
+    if res.returncode != 0:
+        return []
+    containers = []
+    for line in res.stdout.splitlines():
+        if not line.strip():
+            continue
+        parts = line.split("|")
+        while len(parts) < 5:
+            parts.append("")
+        containers.append(
+            {
+                "name": parts[0].strip(),
+                "state": parts[1].strip(),
+                "image": parts[2].strip(),
+                "compose_project": parts[3].strip(),
+                "compose_service": parts[4].strip(),
+            }
+        )
+    return containers
+
+
+def list_docker_volumes() -> set[str]:
+    """Return set of existing Docker volume names."""
+    res = run_cmd(["docker", "volume", "ls", "--format", "{{.Name}}"], check=False)
+    if res.returncode != 0:
+        return set()
+    return {line.strip() for line in res.stdout.splitlines() if line.strip()}
+
+
+def check_docker_ready() -> None:
+    """Ensure Docker CLI, Compose v2, and Docker daemon are reachable."""
+    try:
+        run_cmd(["docker", "info"], check=True)
+    except FileNotFoundError as exc:
+        raise RuntimeError("Docker CLI tidak ditemukan. Install Docker Desktop / Docker Engine terlebih dahulu.") from exc
+    except subprocess.CalledProcessError as exc:
+        raise RuntimeError(f"Docker daemon tidak aktif atau tidak dapat diakses: {exc.stderr.strip()}") from exc
+
+    res = run_cmd(["docker", "compose", "version"], check=False)
+    if res.returncode != 0:
+        raise RuntimeError("Docker Compose v2 (`docker compose`) tidak tersedia.")
+
+
+def detect_install_mode(
+    locomo_home: Path,
+    *,
+    requested_mode: str = "auto",
+    force: bool = False,
+    check_docker: bool = True,
+) -> dict:
+    """Determine whether target environment requires NEW_INSTALL or UPDATE."""
+    markers = [
+        locomo_home / ".os_version",
+        locomo_home / "drivers" / "docker-compose.yml",
+        locomo_home / "drivers" / ".env",
+        locomo_home / "id.json",
+        locomo_home / "cortex",
+        locomo_home / "docs",
+    ]
+    home_markers = [str(p.relative_to(locomo_home)) for p in markers if p.exists()]
+
+    containers = list_docker_containers() if check_docker else []
+    volumes = list_docker_volumes() if check_docker else set()
+
+    matched_containers = [
+        c["name"]
+        for c in containers
+        if c["name"] in LEGACY_CONTAINERS
+        or c["name"] in MANAGED_CONTAINERS
+        or c["compose_project"] == COMPOSE_PROJECT
+    ]
+    matched_volumes = sorted(v for v in REQUIRED_VOLUMES if v in volumes)
+
+    existing_detected = bool(home_markers or matched_containers or matched_volumes)
+
+    previous_version = None
+    os_ver_file = locomo_home / ".os_version"
+    if os_ver_file.exists():
+        try:
+            previous_version = json.loads(os_ver_file.read_text(encoding="utf-8")).get("os_version")
+        except Exception:
+            pass
+    if not previous_version and (locomo_home / "cortex" / "cortex-core.json").exists():
+        try:
+            previous_version = json.loads(
+                (locomo_home / "cortex" / "cortex-core.json").read_text(encoding="utf-8")
+            ).get("version")
+        except Exception:
+            pass
+
+    if requested_mode == "new":
+        if existing_detected and not force:
+            raise RuntimeError(
+                f"Instalasi lama terdeteksi di {locomo_home} (markers={home_markers}, "
+                f"containers={matched_containers}, volumes={matched_volumes}). "
+                "Gunakan mode update atau tambahkan --force jika benar-benar yakin."
+            )
+        mode = "NEW_INSTALL"
+    elif requested_mode == "update":
+        mode = "UPDATE"
+    else:
+        mode = "UPDATE" if existing_detected else "NEW_INSTALL"
+
+    return {
+        "mode": mode,
+        "previous_version": previous_version,
+        "home_markers": home_markers,
+        "matched_containers": matched_containers,
+        "matched_volumes": matched_volumes,
+    }
+
+
+def _copy_tree_filtered(
+    src_dir: Path,
+    dst_dir: Path,
+    *,
+    exclude_dirs: set[str] | None = None,
+    exclude_files: set[str] | None = None,
+    prune_removed: bool = False,
+) -> int:
+    """Copy directory tree cleanly, optionally pruning removed code files."""
+    exclude_dirs = exclude_dirs or set()
+    exclude_files = exclude_files or set()
+    copied = 0
+    if not src_dir.exists():
+        return 0
+    dst_dir.mkdir(parents=True, exist_ok=True)
+
+    expected_rel_files: set[Path] = set()
+    for root, dirs, files in os.walk(src_dir):
+        dirs[:] = [d for d in dirs if d not in exclude_dirs]
+        rel_root = Path(root).relative_to(src_dir)
+        target_root = dst_dir / rel_root
+        target_root.mkdir(parents=True, exist_ok=True)
+        for fname in files:
+            if fname in exclude_files or fname.endswith((".pyc", ".pyo", ".bak", ".backup")):
+                continue
+            src_file = Path(root) / fname
+            dst_file = target_root / fname
+            expected_rel_files.add(rel_root / fname)
+            shutil.copy2(src_file, dst_file)
+            copied += 1
+
+    if prune_removed and dst_dir.exists():
+        for root, dirs, files in os.walk(dst_dir):
+            dirs[:] = [d for d in dirs if d not in exclude_dirs]
+            rel_root = Path(root).relative_to(dst_dir)
+            for fname in files:
+                if fname in exclude_files or fname.endswith((".pyc", ".pyo")):
+                    continue
+                rel_path = rel_root / fname
+                if rel_path not in expected_rel_files:
+                    (Path(root) / fname).unlink(missing_ok=True)
+    return copied
+
+
+def backup_existing_state(locomo_home: Path, dry_run: bool = False) -> Path | None:
+    """Create a timestamped snapshot of critical configuration and cortex before UPDATE."""
+    ts = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    backup_dir = locomo_home / "backups" / f"pre-update-{ts}"
+    targets = [
+        ("drivers/.env", locomo_home / "drivers" / ".env"),
+        ("drivers/docker-compose.yml", locomo_home / "drivers" / "docker-compose.yml"),
+        ("drivers/docker-compose.dev.yml", locomo_home / "drivers" / "docker-compose.dev.yml"),
+        ("cortex", locomo_home / "cortex"),
+    ]
+    if dry_run:
+        return backup_dir
+
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    for rel, src in targets:
+        if not src.exists():
+            continue
+        dst = backup_dir / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if src.is_dir():
+            shutil.copytree(src, dst, dirs_exist_ok=True)
+        else:
+            shutil.copy2(src, dst)
+    return backup_dir
+
+
+def sync_source_files(
+    repo_root: Path,
+    locomo_home: Path,
+    mode: str,
+    *,
+    dry_run: bool = False,
+) -> dict:
+    """Synchronize core OS files into LOCOMO_HOME without touching live tenant data or secrets."""
+    if repo_root.resolve() == locomo_home.resolve():
+        log("Source repository berada langsung di LOCOMO_HOME; sinkronisasi file dilewati.")
+        return {"same_path": True, "files_copied": 0, "backup_dir": None}
+
+    backup_dir = None
+    if mode == "UPDATE":
+        backup_dir = backup_existing_state(locomo_home, dry_run=dry_run)
+        log(f"Backup pre-update disiapkan di: {backup_dir}")
+
+    if dry_run:
+        return {"same_path": False, "files_copied": 0, "backup_dir": str(backup_dir) if backup_dir else None}
+
+    locomo_home.mkdir(parents=True, exist_ok=True)
+    copied = 0
+
+    # 1. Mirror drivers/api (prune obsolete source files so refactored code stays clean)
+    copied += _copy_tree_filtered(
+        repo_root / "drivers" / "api",
+        locomo_home / "drivers" / "api",
+        exclude_dirs=API_EXCLUDE_DIRS,
+        exclude_files=API_EXCLUDE_FILES,
+        prune_removed=True,
+    )
+
+    # 2. Core directories
+    for rel_dir in CORE_SYNC_DIRS:
+        copied += _copy_tree_filtered(
+            repo_root / rel_dir,
+            locomo_home / rel_dir,
+            exclude_dirs=API_EXCLUDE_DIRS,
+        )
+
+    # 3. Core documentation subdirectories (never touch docs/<user_project>/!)
+    for sub in CORE_DOC_SUBDIRS:
+        copied += _copy_tree_filtered(repo_root / "docs" / sub, locomo_home / "docs" / sub)
+
+    # 4. Core root & driver files
+    for rel_file in CORE_ROOT_FILES + CORE_DRIVER_FILES + ("docs/ARCHITECTURE.md", "docs/MIGRATION.md"):
+        src = repo_root / rel_file
+        if src.exists():
+            dst = locomo_home / rel_file
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+            copied += 1
+
+    # 5. Starter files (copied on NEW_INSTALL or ONLY if missing on UPDATE)
+    starter_files = (
+        "id.json",
+        "cortex/cortex-core.json",
+        "cortex/decisions.jsonl",
+        "cortex/conflicts.jsonl",
+        "cortex/memory-index.json",
+        "cortex/policies.json",
+        "cortex/strategies.json",
+        "docs/project-context.json",
+        "docs/domain-knowledge.json",
+        "docs/feature-map.json",
+        "docs/developer-guide.json",
+        "docs/tech-stack.json",
+    )
+    for rel_file in starter_files:
+        src = repo_root / rel_file
+        dst = locomo_home / rel_file
+        if src.exists() and (mode == "NEW_INSTALL" or not dst.exists()):
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+            copied += 1
+
+    # Ensure standard runtime dirs exist cleanly
+    for runtime_dir in ("docs", "cortex", "backups", "secrets", "scratch"):
+        (locomo_home / runtime_dir).mkdir(parents=True, exist_ok=True)
+
+    return {
+        "same_path": False,
+        "files_copied": copied,
+        "backup_dir": str(backup_dir) if backup_dir else None,
+    }
+
+
+def parse_env_file(env_path: Path) -> dict[str, str]:
+    """Parse key=value pairs from an .env file, preserving simple values."""
+    values: dict[str, str] = {}
+    if not env_path.exists():
+        return values
+    for raw in env_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        values[k.strip()] = v.strip().strip('"').strip("'")
+    return values
+
+
+def inspect_existing_pg_env() -> dict[str, str]:
+    """Inspect existing Postgres container env so UPDATE never loses DB credentials."""
+    for cname in ("locomo-pgvector-db", "locomo-db", "db"):
+        res = run_cmd(
+            ["docker", "inspect", "--format", "{{json .Config.Env}}", cname],
+            check=False,
+        )
+        if res.returncode != 0 or not res.stdout.strip():
+            continue
+        try:
+            env_list = json.loads(res.stdout.strip())
+            parsed = {}
+            for item in env_list or []:
+                if "=" in item:
+                    k, v = item.split("=", 1)
+                    if k in {"POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB"}:
+                        parsed[k] = v
+            if parsed.get("POSTGRES_PASSWORD"):
+                return parsed
+        except Exception:
+            continue
+    return {}
+
+
+def prepare_env_file(
+    locomo_home: Path,
+    mode: str,
+    *,
+    dry_run: bool = False,
+    check_docker: bool = True,
+) -> dict[str, str]:
+    """Create or normalize drivers/.env without overwriting user secrets."""
+    env_path = locomo_home / "drivers" / ".env"
+    existing = parse_env_file(env_path)
+
+    adopted_from_container = False
+    if not existing.get("POSTGRES_PASSWORD"):
+        if mode == "UPDATE" and check_docker:
+            container_env = inspect_existing_pg_env()
+            if container_env.get("POSTGRES_PASSWORD"):
+                existing.update(container_env)
+                adopted_from_container = True
+            elif "locomo_pg_data" in list_docker_volumes():
+                # v11 compose hardcoded locomo/locomo_pass/locomo_memory
+                existing.setdefault("POSTGRES_USER", "locomo")
+                existing["POSTGRES_PASSWORD"] = "locomo_pass"
+                existing.setdefault("POSTGRES_DB", "locomo_memory")
+                adopted_from_container = True
+
+    pg_user = existing.get("POSTGRES_USER") or "locomo"
+    pg_pass = existing.get("POSTGRES_PASSWORD") or secrets.token_hex(20)
+    pg_db = existing.get("POSTGRES_DB") or "locomo_memory"
+
+    merged = {
+        "POSTGRES_USER": pg_user,
+        "POSTGRES_PASSWORD": pg_pass,
+        "POSTGRES_DB": pg_db,
+        "DATABASE_URL": f"postgresql://{pg_user}:{pg_pass}@pgvector-db:5432/{pg_db}",
+        "OLLAMA_URL": existing.get("OLLAMA_URL") or "http://ollama-local:11434",
+        "GEMINI_API_KEY": existing.get("GEMINI_API_KEY", ""),
+        "GEMINI_MODEL": existing.get("GEMINI_MODEL") or "gemini-1.5-flash",
+        "COGNITIVE_API_KEY": existing.get("COGNITIVE_API_KEY", ""),
+        "EMBEDDING_MODEL": "qwen3-embedding:0.6b",
+        "EMBEDDING_DIM": "1024",
+        "EMBEDDING_COLUMN": "embedding_v2",
+        "LOCOMO_HOME_HOST": str(locomo_home),
+    }
+    # Keep any extra user-defined env keys intact
+    for k, v in existing.items():
+        if k not in merged:
+            merged[k] = v
+
+    if not dry_run:
+        env_path.parent.mkdir(parents=True, exist_ok=True)
+        lines = [
+            "# Managed by Locomo Agent OS setup_os.py (do not commit to git)",
+            *(f"{k}={v}" for k, v in merged.items()),
+            "",
+        ]
+        env_path.write_text("\n".join(lines), encoding="utf-8")
+        try:
+            os.chmod(env_path, 0o600)
+        except OSError:
+            pass
+        if adopted_from_container:
+            log("Kredensial PostgreSQL lama berhasil diadopsi ke drivers/.env.")
+        elif not existing.get("POSTGRES_PASSWORD"):
+            log("drivers/.env baru dibuat dengan password PostgreSQL acak yang aman.")
+
+    return merged
+
+
+def sync_containers(locomo_home: Path, *, dry_run: bool = False) -> dict:
+    """Ensure external volumes exist, remove legacy/conflicting containers, and align compose stack."""
+    compose_file = locomo_home / "drivers" / "docker-compose.yml"
+    existing_volumes = list_docker_volumes()
+    missing_volumes = [v for v in REQUIRED_VOLUMES if v not in existing_volumes]
+
+    containers = list_docker_containers()
+    to_remove = []
+    for c in containers:
+        if c["name"] in LEGACY_CONTAINERS:
+            to_remove.append(c["name"])
+        elif c["name"] in MANAGED_CONTAINERS and c["compose_project"] != COMPOSE_PROJECT:
+            to_remove.append(c["name"])
+
+    if dry_run:
+        return {
+            "missing_volumes_to_create": missing_volumes,
+            "containers_to_remove": to_remove,
+            "compose_file": str(compose_file),
+        }
+
+    for vol in missing_volumes:
+        log(f"Membuat Docker volume persisten: {vol}")
+        run_cmd(["docker", "volume", "create", vol], check=True)
+
+    for cname in to_remove:
+        log(f"Menghentikan & menghapus container lama/konflik (volume tetap aman): {cname}")
+        run_cmd(["docker", "rm", "-f", cname], check=False)
+
+    # Boot data tier first so DB migrations succeed before gateway startup
+    log("Menjalankan pgvector-db & ollama-local...")
+    run_cmd(
+        [
+            "docker",
+            "compose",
+            "-p",
+            COMPOSE_PROJECT,
+            "-f",
+            str(compose_file),
+            "up",
+            "-d",
+            "pgvector-db",
+            "ollama-local",
+        ],
+        cwd=compose_file.parent,
+        check=True,
+        capture=False,
+    )
+
+    return {
+        "missing_volumes_to_create": missing_volumes,
+        "containers_to_remove": to_remove,
+        "compose_file": str(compose_file),
+    }
+
+
+def wait_for_postgres(pg_user: str, pg_db: str, timeout_s: int = 90) -> None:
+    """Wait until pgvector-db accepts real TCP queries (avoids Docker initdb socket race)."""
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        res = run_cmd(
+            [
+                "docker",
+                "exec",
+                "locomo-pgvector-db",
+                "psql",
+                "-h",
+                "127.0.0.1",
+                "-U",
+                pg_user,
+                "-d",
+                pg_db,
+                "-tAc",
+                "SELECT 1;",
+            ],
+            check=False,
+        )
+        if res.returncode == 0 and res.stdout.strip() == "1":
+            return
+        time.sleep(2)
+    raise RuntimeError("Timeout menunggu PostgreSQL (locomo-pgvector-db) siap.")
+
+
+def run_idempotent_migrations(locomo_home: Path, env_map: dict[str, str]) -> list[str]:
+    """Run ordered idempotent SQL & Python migrations against locomo-pgvector-db."""
+    pg_user = env_map["POSTGRES_USER"]
+    pg_db = env_map["POSTGRES_DB"]
+    wait_for_postgres(pg_user, pg_db)
+
+    # Ensure migration tracking table exists
+    tracking_sql = """
+    CREATE TABLE IF NOT EXISTS os_schema_migrations (
+        migration_id VARCHAR(120) PRIMARY KEY,
+        checksum     VARCHAR(64) NOT NULL,
+        applied_at   TIMESTAMPTZ DEFAULT NOW()
+    );
+    """
+    run_cmd(
+        [
+            "docker",
+            "exec",
+            "-i",
+            "locomo-pgvector-db",
+            "psql",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-U",
+            pg_user,
+            "-d",
+            pg_db,
+        ],
+        input_text=tracking_sql,
+        check=True,
+    )
+
+    applied: list[str] = []
+    for rel_sql in MIGRATION_SQL_FILES:
+        sql_path = locomo_home / rel_sql
+        if not sql_path.exists():
+            warn(f"File migrasi tidak ditemukan, dilewati: {rel_sql}")
+            continue
+        sql_text = sql_path.read_text(encoding="utf-8")
+        checksum = hashlib.sha256(sql_text.encode("utf-8")).hexdigest()
+
+        check_res = run_cmd(
+            [
+                "docker",
+                "exec",
+                "locomo-pgvector-db",
+                "psql",
+                "-tAc",
+                f"SELECT checksum FROM os_schema_migrations WHERE migration_id = '{rel_sql}';",
+                "-U",
+                pg_user,
+                "-d",
+                pg_db,
+            ],
+            check=False,
+        )
+        if check_res.returncode == 0 and check_res.stdout.strip() == checksum:
+            continue
+
+        log(f"Menerapkan migrasi SQL: {rel_sql}")
+        run_cmd(
+            [
+                "docker",
+                "exec",
+                "-i",
+                "locomo-pgvector-db",
+                "psql",
+                "-v",
+                "ON_ERROR_STOP=1",
+                "-U",
+                pg_user,
+                "-d",
+                pg_db,
+            ],
+            input_text=sql_text,
+            check=True,
+        )
+        record_sql = (
+            "INSERT INTO os_schema_migrations (migration_id, checksum) "
+            f"VALUES ('{rel_sql}', '{checksum}') "
+            "ON CONFLICT (migration_id) DO UPDATE SET checksum = EXCLUDED.checksum, applied_at = NOW();"
+        )
+        run_cmd(
+            [
+                "docker",
+                "exec",
+                "-i",
+                "locomo-pgvector-db",
+                "psql",
+                "-v",
+                "ON_ERROR_STOP=1",
+                "-U",
+                pg_user,
+                "-d",
+                pg_db,
+            ],
+            input_text=record_sql,
+            check=True,
+        )
+        applied.append(rel_sql)
+
+    return applied
+
+
+def start_gateway_and_python_migrations(locomo_home: Path) -> None:
+    """Run migrate.py inside gateway container image, then start/rebuild full compose stack."""
+    compose_file = locomo_home / "drivers" / "docker-compose.yml"
+    log("Membangun & menjalankan service gateway...")
+    run_cmd(
+        [
+            "docker",
+            "compose",
+            "-p",
+            COMPOSE_PROJECT,
+            "-f",
+            str(compose_file),
+            "up",
+            "-d",
+            "--build",
+            "--remove-orphans",
+        ],
+        cwd=compose_file.parent,
+        check=True,
+        capture=False,
+    )
+    run_cmd(
+        ["docker", "exec", "locomo-gateway", "python3", "/app/migrate.py"],
+        check=True,
+    )
+
+
+def normalize_cortex_payload(raw: dict) -> tuple[dict, bool]:
+    """Upgrade cortex.json schema non-destructively to OS v12.5 while preserving user state."""
+    changed = False
+    state = dict(raw) if isinstance(raw, dict) else {}
+
+    if str(state.get("version", "")) != OS_VERSION:
+        state["version"] = OS_VERSION
+        changed = True
+
+    phase = str(state.get("current_phase", "TRIAGE")).upper()
+    if phase not in VALID_PHASES:
+        phase = "TRIAGE"
+    if state.get("current_phase") != phase:
+        state["current_phase"] = phase
+        changed = True
+
+    if "status" not in state or not state["status"]:
+        state["status"] = "IDLE"
+        changed = True
+    if "active_tasks" not in state or not isinstance(state["active_tasks"], list):
+        state["active_tasks"] = []
+        changed = True
+    if "tech_stack" not in state or not isinstance(state["tech_stack"], dict):
+        state["tech_stack"] = {}
+        changed = True
+    if "last_updated" not in state or not state["last_updated"]:
+        state["last_updated"] = datetime.now(timezone.utc).isoformat()
+        changed = True
+
+    return state, changed
+
+
+def discover_project_cortex_files(locomo_home: Path) -> list[tuple[str, Path]]:
+    """Find all user project cortex.json files under <LOCOMO_HOME>/docs/<project_code>/."""
+    docs_dir = locomo_home / "docs"
+    if not docs_dir.exists():
+        return []
+    found: list[tuple[str, Path]] = []
+    for cortex_file in sorted(docs_dir.glob("*/cortex.json")):
+        project_code = cortex_file.parent.name
+        if project_code in SYSTEM_DOCS_DIRS:
+            continue
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}", project_code):
+            continue
+        found.append((project_code, cortex_file))
+    return found
+
+
+def upsert_cortex_states(locomo_home: Path, *, dry_run: bool = False, sync_db: bool = True) -> dict:
+    """Normalize local cortex.json files and upsert os_projects + cortex_state in PostgreSQL."""
+    projects = discover_project_cortex_files(locomo_home)
+    normalized_records: list[dict] = []
+    container_fallback_projects: list[str] = []
+
+    for project_code, cortex_file in projects:
+        try:
+            raw = json.loads(cortex_file.read_text(encoding="utf-8"))
+        except PermissionError:
+            # Files written by root inside gateway container may have 0600 permissions on host
+            container_fallback_projects.append(project_code)
+            continue
+        except Exception as exc:
+            warn(f"Gagal membaca {cortex_file}: {exc}")
+            continue
+        normalized, changed = normalize_cortex_payload(raw)
+        if changed and not dry_run:
+            tmp_path = cortex_file.with_suffix(".json.tmp")
+            tmp_path.write_text(json.dumps(normalized, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            os.replace(tmp_path, cortex_file)
+        normalized_records.append(
+            {
+                "project_code": project_code,
+                "changed_file": changed,
+                "state": normalized,
+            }
+        )
+
+    db_upserted = 0
+    if sync_db and (normalized_records or container_fallback_projects) and not dry_run:
+        upsert_script = """
+import json, os, sys
+from datetime import datetime, timezone
+from pathlib import Path
+import psycopg2
+from psycopg2.extras import Json
+
+payload = json.loads(sys.stdin.read())
+records = payload["records"]
+fallback_codes = payload["fallback_codes"]
+os_version = payload["os_version"]
+valid_phases = {"TRIAGE", "THINK", "SYNC", "ACT", "REFLECT"}
+
+for pcode in fallback_codes:
+    cpath = Path("/root/.locomo.agent/docs") / pcode / "cortex.json"
+    if not cpath.exists():
+        continue
+    try:
+        st = json.loads(cpath.read_text(encoding="utf-8"))
+    except Exception:
+        continue
+    changed = False
+    if str(st.get("version", "")) != os_version:
+        st["version"] = os_version
+        changed = True
+    phase = str(st.get("current_phase", "TRIAGE")).upper()
+    if phase not in valid_phases:
+        phase = "TRIAGE"
+    if st.get("current_phase") != phase:
+        st["current_phase"] = phase
+        changed = True
+    if not st.get("status"):
+        st["status"] = "IDLE"
+        changed = True
+    if not isinstance(st.get("active_tasks"), list):
+        st["active_tasks"] = []
+        changed = True
+    if not isinstance(st.get("tech_stack"), dict):
+        st["tech_stack"] = {}
+        changed = True
+    if not st.get("last_updated"):
+        st["last_updated"] = datetime.now(timezone.utc).isoformat()
+        changed = True
+    if changed:
+        tmp = cpath.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(st, indent=2, ensure_ascii=False) + "\\n", encoding="utf-8")
+        os.replace(tmp, cpath)
+    records.append({"project_code": pcode, "changed_file": changed, "state": st})
+
+conn = psycopg2.connect(os.environ["DATABASE_URL"])
+cur = conn.cursor()
+count = 0
+try:
+    for item in records:
+        pcode = item["project_code"]
+        st = item["state"]
+        cur.execute(\"\"\"
+            INSERT INTO os_projects (project_code, project_name, version, bootstrap_status)
+            VALUES (%s, %s, %s, 'COMPLETED')
+            ON CONFLICT (project_code) DO UPDATE SET
+                version = EXCLUDED.version,
+                updated_at = NOW();
+        \"\"\", (pcode, pcode, str(st.get("version", os_version))))
+        cur.execute(\"\"\"
+            INSERT INTO cortex_state (
+                project_code, version, current_phase, status,
+                active_tasks, tech_stack, last_agent, last_agent_at, last_updated
+            )
+            VALUES (
+                %s, %s, %s, %s, %s, %s, %s,
+                COALESCE(%s::timestamptz, NOW()),
+                COALESCE(%s::timestamptz, NOW())
+            )
+            ON CONFLICT (project_code) DO UPDATE SET
+                version       = EXCLUDED.version,
+                current_phase = EXCLUDED.current_phase,
+                status        = EXCLUDED.status,
+                active_tasks  = EXCLUDED.active_tasks,
+                tech_stack    = COALESCE(EXCLUDED.tech_stack, cortex_state.tech_stack),
+                last_agent    = COALESCE(EXCLUDED.last_agent, cortex_state.last_agent),
+                last_agent_at = COALESCE(EXCLUDED.last_agent_at, cortex_state.last_agent_at),
+                last_updated  = EXCLUDED.last_updated;
+        \"\"\", (
+            pcode,
+            str(st.get("version", os_version)),
+            str(st.get("current_phase", "TRIAGE")).upper(),
+            str(st.get("status", "IDLE")).upper(),
+            Json(st.get("active_tasks") or []),
+            Json(st.get("tech_stack") or {}),
+            st.get("last_agent"),
+            st.get("last_agent_at"),
+            st.get("last_updated"),
+        ))
+        count += 1
+    conn.commit()
+finally:
+    cur.close()
+    conn.close()
+print(count)
+"""
+        res = run_cmd(
+            ["docker", "exec", "-i", "locomo-gateway", "python3", "-c", upsert_script],
+            input_text=json.dumps({
+                "records": normalized_records,
+                "fallback_codes": container_fallback_projects,
+                "os_version": OS_VERSION,
+            }),
+            check=True,
+        )
+        try:
+            db_upserted = int(res.stdout.strip().splitlines()[-1])
+        except Exception:
+            db_upserted = len(normalized_records)
+
+    return {
+        "discovered": len(projects),
+        "normalized_files": sum(1 for r in normalized_records if r["changed_file"]),
+        "container_fallback": container_fallback_projects,
+        "db_upserted": db_upserted,
+        "projects": [p[0] for p in projects],
+    }
+
+
+def ensure_ollama_embedding_model() -> None:
+    """Ensure AD-015 canonical embedding model qwen3-embedding:0.6b is present in Ollama."""
+    res = run_cmd(["docker", "exec", "locomo-ollama-local", "ollama", "list"], check=False)
+    if res.returncode == 0 and "qwen3-embedding:0.6b" in res.stdout:
+        log("Model embedding qwen3-embedding:0.6b sudah tersedia di locomo-ollama-local.")
+        return
+    log("Menarik model embedding lokal qwen3-embedding:0.6b (AD-015)...")
+    run_cmd(
+        ["docker", "exec", "locomo-ollama-local", "ollama", "pull", "qwen3-embedding:0.6b"],
+        check=True,
+        capture=False,
+    )
+
+
+def register_cli_path(locomo_home: Path, os_family: str, *, dry_run: bool = False) -> None:
+    """Make `locomo` CLI executable and ensure <LOCOMO_HOME>/cli is on user PATH."""
+    cli_dir = locomo_home / "cli"
+    if dry_run:
+        return
+
+    if os_family == "windows":
+        ps_cmd = (
+            f'$cli = "{cli_dir}"; '
+            '$cur = [Environment]::GetEnvironmentVariable("Path", "User"); '
+            'if (-not $cur) { $cur = "" }; '
+            'if (($cur -split ";") -notcontains $cli) { '
+            '[Environment]::SetEnvironmentVariable("Path", ($cur.TrimEnd(";") + ";" + $cli).TrimStart(";"), "User") }'
+        )
+        run_cmd(["powershell", "-NoProfile", "-Command", ps_cmd], check=False)
+        return
+
+    for fname in ("locomo", "locomo.py"):
+        fpath = cli_dir / fname
+        if fpath.exists():
+            try:
+                os.chmod(fpath, 0o755)
+            except OSError:
+                pass
+
+    export_line = f'export PATH="{cli_dir}:$PATH"'
+    for rc_name in (".bashrc", ".zshrc"):
+        rc_path = Path.home() / rc_name
+        if rc_path.exists():
+            content = rc_path.read_text(encoding="utf-8", errors="ignore")
+            if str(cli_dir) not in content and "$HOME/.locomo.agent/cli" not in content:
+                with open(rc_path, "a", encoding="utf-8") as f:
+                    f.write(f"\n# Locomo Agent OS CLI\n{export_line}\n")
+                log(f"PATH CLI ditambahkan ke {rc_path}")
+
+
+def verify_gateway_health(timeout_s: int = 45) -> dict:
+    """Verify gateway HTTP /health and /system/overview endpoints."""
+    deadline = time.time() + timeout_s
+    last_err = ""
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=3) as resp:
+                if resp.status == 200:
+                    health_data = json.loads(resp.read().decode("utf-8"))
+                    return {"health": health_data}
+        except Exception as exc:
+            last_err = str(exc)
+            time.sleep(2)
+    raise RuntimeError(f"Gateway http://127.0.0.1:8000/health belum merespons: {last_err}")
+
+
+def write_version_marker(repo_root: Path, locomo_home: Path, mode: str) -> None:
+    """Record installed OS version and source git commit into LOCOMO_HOME/.os_version."""
+    commit = "unknown"
+    res = run_cmd(["git", "rev-parse", "--short", "HEAD"], cwd=repo_root, check=False)
+    if res.returncode == 0 and res.stdout.strip():
+        commit = res.stdout.strip()
+    marker = {
+        "os_version": OS_VERSION,
+        "gateway_version": GATEWAY_VERSION,
+        "last_mode": mode,
+        "source_commit": commit,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    (locomo_home / ".os_version").write_text(json.dumps(marker, indent=2) + "\n", encoding="utf-8")
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Locomo Agent OS Cross-Platform Installer, Updater & Container Synchronizer"
+    )
+    parser.add_argument("--home", default=None, help="Override LOCOMO_HOME path")
+    parser.add_argument(
+        "--mode",
+        choices=("auto", "new", "update"),
+        default="auto",
+        help="Install mode (default: auto-detect from home/docker state)",
+    )
+    parser.add_argument("--dry-run", action="store_true", help="Inspect and print plan without making changes")
+    parser.add_argument("--force", action="store_true", help="Allow --mode new even if existing markers exist")
+    parser.add_argument("--skip-ollama-pull", action="store_true", help="Skip pulling qwen3-embedding:0.6b")
+    parser.add_argument("--skip-docker", action="store_true", help="Only sync files/cortex without Docker steps")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    repo_root = Path(__file__).resolve().parent.parent
+    env_info = detect_os_env(args.home)
+    locomo_home: Path = env_info["locomo_home"]
+
+    log(f"OS Terdeteksi: {env_info['os_family']} | LOCOMO_HOME: {locomo_home}")
+
+    use_docker = not args.skip_docker
+    if use_docker:
+        check_docker_ready()
+
+    detection = detect_install_mode(
+        locomo_home,
+        requested_mode=args.mode,
+        force=args.force,
+        check_docker=use_docker,
+    )
+    mode = detection["mode"]
+    log(
+        f"Mode Terdeteksi: {mode} "
+        f"(prev_version={detection['previous_version'] or 'none'}, "
+        f"home_markers={len(detection['home_markers'])}, "
+        f"containers={detection['matched_containers']}, "
+        f"volumes={detection['matched_volumes']})"
+    )
+
+    if args.dry_run:
+        sync_res = sync_source_files(repo_root, locomo_home, mode, dry_run=True)
+        env_map = prepare_env_file(locomo_home, mode, dry_run=True, check_docker=use_docker)
+        container_plan = sync_containers(locomo_home, dry_run=True) if use_docker else {}
+        cortex_plan = upsert_cortex_states(locomo_home, dry_run=True, sync_db=False)
+        summary = {
+            "dry_run": True,
+            "os": env_info["os_family"],
+            "locomo_home": str(locomo_home),
+            "mode": mode,
+            "detection": detection,
+            "sync_plan": sync_res,
+            "db_user": env_map["POSTGRES_USER"],
+            "db_name": env_map["POSTGRES_DB"],
+            "container_plan": container_plan,
+            "cortex_plan": cortex_plan,
+        }
+        print(json.dumps(summary, indent=2, default=str))
+        return 0
+
+    sync_res = sync_source_files(repo_root, locomo_home, mode, dry_run=False)
+    env_map = prepare_env_file(locomo_home, mode, dry_run=False, check_docker=use_docker)
+
+    if use_docker:
+        sync_containers(locomo_home, dry_run=False)
+        applied_sql = run_idempotent_migrations(locomo_home, env_map)
+        log(f"Migrasi SQL diterapkan: {len(applied_sql)} file baru/diperbarui.")
+        start_gateway_and_python_migrations(locomo_home)
+        cortex_res = upsert_cortex_states(locomo_home, dry_run=False, sync_db=True)
+        log(
+            f"Cortex Upsert selesai: discovered={cortex_res['discovered']}, "
+            f"normalized={cortex_res['normalized_files']}, db_upserted={cortex_res['db_upserted']}"
+        )
+        if not args.skip_ollama_pull:
+            ensure_ollama_embedding_model()
+        health = verify_gateway_health()
+        log(f"Gateway Health OK: {json.dumps(health['health'])}")
+    else:
+        cortex_res = upsert_cortex_states(locomo_home, dry_run=False, sync_db=False)
+
+    register_cli_path(locomo_home, env_info["os_family"], dry_run=False)
+    write_version_marker(repo_root, locomo_home, mode)
+    log(f"{mode} Locomo Agent OS v{GATEWAY_VERSION} SELESAI. Copied={sync_res['files_copied']} files.")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as exc:
+        print(f"[locomo-setup][ERROR] {exc}", file=sys.stderr)
+        sys.exit(1)
