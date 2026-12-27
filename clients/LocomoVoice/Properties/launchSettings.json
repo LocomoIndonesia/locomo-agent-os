@@ -1,9 +1,0 @@
-{
-  "profiles": {
-    "LocomoVoice": {
-      "commandName": "Project",
-      "workingDirectory": "%USERPROFILE%\\Documents",
-      "nativeDebugging": true
-    }
-  }
-}
