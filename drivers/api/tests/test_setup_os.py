@@ -161,6 +161,31 @@ class SetupOSTestCase(unittest.TestCase):
             self.assertEqual(bridge["ssot_host"], "wsl2")
             self.assertEqual(bridge["wsl_distro"], "Ubuntu")
 
+    def test_mcp_snippet_and_idempotent_universal_bootstrap(self):
+        cli_dir = REPO_ROOT / "cli"
+        if str(cli_dir) not in sys.path:
+            sys.path.insert(0, str(cli_dir))
+        import locomo as locomo_cli  # noqa: E402
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            snippet_path = setup_os.write_mcp_client_snippet(root, dry_run=False)
+            snippet = json.loads(snippet_path.read_text(encoding="utf-8"))
+            self.assertEqual(snippet["mcpServers"]["locomo"]["url"], "http://127.0.0.1:8000/mcp")
+
+            # Existing custom rule must be preserved across repeated bootstrap injections
+            claude_md = root / "CLAUDE.md"
+            claude_md.write_text("# My Custom Team Rule\nAlways run pytest.\n", encoding="utf-8")
+            block = locomo_cli.generate_agents_md_content("demo-app", "Demo App", "/home/u/demo", r"\\wsl.localhost\Ubuntu\home\u\demo")
+            written_1 = locomo_cli.inject_agent_bootstrap_files(str(root), block)
+            written_2 = locomo_cli.inject_agent_bootstrap_files(str(root), block)
+            self.assertEqual(written_1, ["AGENTS.md", "CLAUDE.md", "GEMINI.md", ".cursorrules"])
+            self.assertEqual(written_2, ["AGENTS.md", "CLAUDE.md", "GEMINI.md", ".cursorrules"])
+            content = claude_md.read_text(encoding="utf-8")
+            self.assertIn("# My Custom Team Rule", content)
+            self.assertEqual(content.count(locomo_cli.BOOTSTRAP_START), 1)
+            self.assertEqual(content.count(locomo_cli.BOOTSTRAP_END), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

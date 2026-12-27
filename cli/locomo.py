@@ -208,6 +208,37 @@ def init_cmd(args):
     written_files = inject_agent_bootstrap_files(target_path, block)
     print(f"[+] Bootstrap lintas-agen disisipkan ke: {', '.join(written_files)}")
 
+    # 4. Safely merge .mcp.json so MCP-capable agents discover Locomo Gateway automatically
+    mcp_path = os.path.join(target_path, ".mcp.json")
+    mcp_data = {"mcpServers": {}}
+    if os.path.exists(mcp_path):
+        try:
+            with open(mcp_path, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+                if isinstance(loaded, dict):
+                    mcp_data = loaded
+        except Exception:
+            pass
+    if not isinstance(mcp_data.get("mcpServers"), dict):
+        mcp_data["mcpServers"] = {}
+    mcp_data["mcpServers"]["locomo"] = {
+        "type": "http",
+        "url": f"{GATEWAY_URL}/mcp",
+    }
+    with open(mcp_path, "w", encoding="utf-8") as f:
+        json.dump(mcp_data, f, indent=2)
+        f.write("\n")
+    print(f"[+] Konfigurasi MCP disinkronkan: {mcp_path}")
+
+    # 5. Auto-scan host repo-map + symbols and push to gateway (non-fatal)
+    try:
+        scan_args = argparse.Namespace(path=target_path, code=project_code)
+        scan_cmd(scan_args)
+    except SystemExit:
+        print("[!] Warning: Auto-scan dilewati (Gateway tidak terjangkau atau parser belum tersedia).")
+    except Exception as exc:
+        print(f"[!] Warning: Auto-scan dilewati ({exc}).")
+
     print("\n[✓] Project berhasil didaftarkan ke Locomo Agent OS v12.5.")
 
 

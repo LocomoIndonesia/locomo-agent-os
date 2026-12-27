@@ -1281,6 +1281,33 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _resolve_wsl_home_from_windows(wsl_distro: str) -> Path:
+    """Resolve the actual WSL2 user's ~/.locomo.agent path (handles mismatched Windows vs WSL usernames)."""
+    res = run_cmd(["wsl", "-d", wsl_distro, "--", "bash", "-lc", 'echo "$HOME"'], check=False)
+    if res.returncode == 0 and res.stdout.strip():
+        wsl_home_str = res.stdout.strip().splitlines()[-1].strip()
+        if wsl_home_str.startswith("/"):
+            return Path(wsl_home_str) / ".locomo.agent"
+    return Path("/home") / Path.home().name / ".locomo.agent"
+
+
+def write_mcp_client_snippet(locomo_home: Path, *, dry_run: bool = False) -> Path:
+    """Write a reusable Streamable HTTP MCP client config snippet for any AI harness."""
+    snippet_path = locomo_home / "mcp-client-snippet.json"
+    snippet = {
+        "mcpServers": {
+            "locomo": {
+                "type": "http",
+                "url": "http://127.0.0.1:8000/mcp",
+            }
+        }
+    }
+    if not dry_run:
+        snippet_path.parent.mkdir(parents=True, exist_ok=True)
+        snippet_path.write_text(json.dumps(snippet, indent=2) + "\n", encoding="utf-8")
+    return snippet_path
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     repo_root = Path(__file__).resolve().parent.parent
@@ -1302,9 +1329,10 @@ def main(argv: list[str] | None = None) -> int:
     # When invoked on Windows host and WSL2 is present, enforce Windows as Mirror Bridge only
     if topology["role_here"] == "mirror_bridge":
         wsl_distro = host_info.get("wsl_distro") or "Ubuntu"
+        wsl_locomo_home = _resolve_wsl_home_from_windows(wsl_distro)
         mirror_plan = sync_windows_mirror_bridge(
             repo_root,
-            Path("/home") / Path.home().name / ".locomo.agent",
+            wsl_locomo_home,
             locomo_home,
             wsl_distro=wsl_distro,
             dry_run=args.dry_run,
@@ -1417,6 +1445,8 @@ def main(argv: list[str] | None = None) -> int:
             )
 
     register_cli_path(locomo_home, env_info["os_family"], dry_run=False)
+    mcp_snippet = write_mcp_client_snippet(locomo_home, dry_run=False)
+    log(f"MCP client snippet ditulis: {mcp_snippet}")
     write_version_marker(repo_root, locomo_home, mode)
     log(f"{mode} Locomo Agent OS v{GATEWAY_VERSION} SELESAI. Copied={sync_res['files_copied']} files.")
     return 0
