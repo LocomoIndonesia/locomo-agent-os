@@ -33,10 +33,7 @@ from tools_registry import init_tools_registry
 from domains.agents.service import init_worker_agents_registry
 
 # ── Import Routers ────────────────────────────────────────────────────────────
-from domains.voice.router import voice_router
 from config_router import config_router
-from wacli_service import wacli_router
-from notify_router import notify_router
 from domains.skills.router import router as wiki_skills_router
 from domains.cortex.router import router as cortex_router, append_error, append_changelog
 from domains.cortex.models import LogPayload
@@ -56,6 +53,14 @@ from domains.scheduler.engine import scheduler_loop
 from domains.system_overview import router as system_router
 from domains.finops.router import router as finops_router
 
+# Optional support-system modules (standalone kernel defaults to OFF; enable via .env)
+def _env_flag(name: str, default: bool = False) -> bool:
+    return os.getenv(name, "true" if default else "false").strip().lower() in {"1", "true", "yes", "on"}
+
+ENABLE_VOICE_MODULE = _env_flag("ENABLE_VOICE_MODULE", False)
+ENABLE_WACLI_MODULE = _env_flag("ENABLE_WACLI_MODULE", False)
+ENABLE_NOTIFY_MODULE = _env_flag("ENABLE_NOTIFY_MODULE", False)
+
 # Conditional import for bootstrap router (DEV only)
 if os.getenv("LOCOMO_ENV") != "production":
     from domains.cortex.bootstrap_router import bootstrap_router
@@ -69,12 +74,9 @@ app = FastAPI(
 )
 app.middleware("http")(optional_api_key_middleware)
 
-# ── Register Domain Routers ───────────────────────────────────────────────────
-app.include_router(voice_router, prefix="/voice", tags=["Voice Engine"])
+# ── Register Core Kernel Routers ──────────────────────────────────────────────
 app.include_router(capabilities_router)
 app.include_router(config_router, tags=["Global Config"])
-app.include_router(wacli_router, tags=["WhatsApp Integration"])
-app.include_router(notify_router, tags=["Notifications"])
 app.include_router(wiki_skills_router, tags=["WikiSkills"])
 app.include_router(cortex_router, tags=["Cortex & Memory"])
 app.include_router(agents_router, tags=["Agents & Tasks"])
@@ -87,6 +89,17 @@ app.include_router(registry_router)
 app.include_router(scheduler_router)
 app.include_router(system_router)
 app.include_router(finops_router)
+
+# ── Register Optional Support-System Routers (decoupled from standalone kernel)
+if ENABLE_VOICE_MODULE:
+    from domains.voice.router import voice_router
+    app.include_router(voice_router, prefix="/voice", tags=["Voice Engine (Optional)"])
+if ENABLE_WACLI_MODULE:
+    from wacli_service import wacli_router
+    app.include_router(wacli_router, tags=["WhatsApp Integration (Optional)"])
+if ENABLE_NOTIFY_MODULE:
+    from notify_router import notify_router
+    app.include_router(notify_router, tags=["Notifications (Optional)"])
 
 # Conditional registration for bootstrap router (DEV only)
 if os.getenv("LOCOMO_ENV") != "production":

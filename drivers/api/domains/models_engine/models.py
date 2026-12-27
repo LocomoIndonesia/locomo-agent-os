@@ -14,4 +14,4 @@ class SemanticAskPayload(BaseModel):
 
 class SemanticSearchPayload(BaseModel):
     query: str
-    project_code: Optional[str] = "locomo-bridge"
+    project_code: Optional[str] = None
