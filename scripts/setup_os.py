@@ -939,27 +939,68 @@ def run_idempotent_migrations(locomo_home: Path, env_map: dict[str, str]) -> lis
     return applied
 
 
-def start_gateway_and_python_migrations(locomo_home: Path) -> None:
-    """Run migrate.py inside gateway container image, then start/rebuild full compose stack."""
+GATEWAY_IMAGE_NAME = f"{COMPOSE_PROJECT}-gateway"
+
+
+def compute_gateway_build_hash(locomo_home: Path) -> str:
+    """Compute SHA-256 over Dockerfile and requirements.txt to detect when image rebuild is needed."""
+    h = hashlib.sha256()
+    for rel in ("drivers/api/Dockerfile", "drivers/api/requirements.txt"):
+        fpath = locomo_home / rel
+        h.update(rel.encode("utf-8"))
+        if fpath.exists():
+            h.update(fpath.read_bytes())
+    return h.hexdigest()
+
+
+def should_rebuild_gateway(
+    locomo_home: Path,
+    *,
+    image_exists: bool,
+    force_build: bool = False,
+) -> tuple[bool, str]:
+    """Return (needs_build, current_hash) so unchanged Docker images are never rebuilt unnecessarily."""
+    current_hash = compute_gateway_build_hash(locomo_home)
+    if force_build or not image_exists:
+        return True, current_hash
+    hash_file = locomo_home / "drivers" / ".build_hash"
+    if not hash_file.exists():
+        return True, current_hash
+    saved_hash = hash_file.read_text(encoding="utf-8", errors="ignore").strip()
+    return saved_hash != current_hash, current_hash
+
+
+def start_gateway_and_python_migrations(locomo_home: Path, *, force_build: bool = False) -> None:
+    """Start compose stack (rebuilding gateway image ONLY if Dockerfile/requirements changed) and run migrate.py."""
     compose_file = locomo_home / "drivers" / "docker-compose.yml"
-    log("Membangun & menjalankan service gateway...")
-    run_cmd(
-        [
-            "docker",
-            "compose",
-            "-p",
-            COMPOSE_PROJECT,
-            "-f",
-            str(compose_file),
-            "up",
-            "-d",
-            "--build",
-            "--remove-orphans",
-        ],
-        cwd=compose_file.parent,
-        check=True,
-        capture=False,
+    img_res = run_cmd(["docker", "image", "inspect", GATEWAY_IMAGE_NAME], check=False)
+    image_exists = img_res.returncode == 0
+    needs_build, current_hash = should_rebuild_gateway(
+        locomo_home, image_exists=image_exists, force_build=force_build
     )
+
+    up_cmd = [
+        "docker",
+        "compose",
+        "-p",
+        COMPOSE_PROJECT,
+        "-f",
+        str(compose_file),
+        "up",
+        "-d",
+        "--remove-orphans",
+    ]
+    if needs_build:
+        log("Dockerfile/requirements.txt berubah (atau image belum ada); membangun ulang image gateway...")
+        up_cmd.insert(-1, "--build")
+    else:
+        log("Image gateway sudah mutakhir (Dockerfile & requirements.txt tidak berubah); rebuild dilewati.")
+
+    run_cmd(up_cmd, cwd=compose_file.parent, check=True, capture=False)
+
+    hash_file = locomo_home / "drivers" / ".build_hash"
+    hash_file.write_text(current_hash + "\n", encoding="utf-8")
+
     run_cmd(
         ["docker", "exec", "locomo-gateway", "python3", "/app/migrate.py"],
         check=True,
@@ -1274,6 +1315,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--dry-run", action="store_true", help="Inspect and print plan without making changes")
     parser.add_argument("--force", action="store_true", help="Allow --mode new even if existing markers exist")
+    parser.add_argument("--force-build", action="store_true", help="Force Docker image rebuild even if Dockerfile/requirements unchanged")
     parser.add_argument("--skip-ollama-pull", action="store_true", help="Skip pulling qwen3-embedding:0.6b")
     parser.add_argument("--skip-docker", action="store_true", help="Only sync files/cortex without Docker steps")
     parser.add_argument("--skip-windows-mirror", action="store_true", help="Skip syncing Windows Mirror Bridge when running from WSL2")
@@ -1416,7 +1458,7 @@ def main(argv: list[str] | None = None) -> int:
         sync_containers(locomo_home, dry_run=False)
         applied_sql = run_idempotent_migrations(locomo_home, env_map)
         log(f"Migrasi SQL diterapkan: {len(applied_sql)} file baru/diperbarui.")
-        start_gateway_and_python_migrations(locomo_home)
+        start_gateway_and_python_migrations(locomo_home, force_build=args.force_build)
         cortex_res = upsert_cortex_states(locomo_home, dry_run=False, sync_db=True)
         log(
             f"Cortex Upsert selesai: discovered={cortex_res['discovered']}, "

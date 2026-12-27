@@ -3,6 +3,7 @@
 .env.*
 !.env.example
 drivers/.env
+drivers/.build_hash
 *.key
 *.pem
 *api-key*

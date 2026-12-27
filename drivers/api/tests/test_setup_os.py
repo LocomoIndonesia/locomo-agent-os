@@ -186,6 +186,34 @@ class SetupOSTestCase(unittest.TestCase):
             self.assertEqual(content.count(locomo_cli.BOOTSTRAP_START), 1)
             self.assertEqual(content.count(locomo_cli.BOOTSTRAP_END), 1)
 
+    def test_gateway_build_hash_skips_unchanged_rebuild(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            api = root / "drivers" / "api"
+            api.mkdir(parents=True)
+            (api / "Dockerfile").write_text("FROM python:3.12-slim\n", encoding="utf-8")
+            (api / "requirements.txt").write_text("fastapi==0.100.0\n", encoding="utf-8")
+
+            # Missing image -> must build
+            needs, h1 = setup_os.should_rebuild_gateway(root, image_exists=False)
+            self.assertTrue(needs)
+
+            # Save build hash -> unchanged image must skip rebuild
+            (root / "drivers" / ".build_hash").write_text(h1 + "\n", encoding="utf-8")
+            needs, h2 = setup_os.should_rebuild_gateway(root, image_exists=True)
+            self.assertFalse(needs)
+            self.assertEqual(h1, h2)
+
+            # force_build overrides cache
+            needs, _ = setup_os.should_rebuild_gateway(root, image_exists=True, force_build=True)
+            self.assertTrue(needs)
+
+            # Changing requirements.txt invalidates cache -> must rebuild
+            (api / "requirements.txt").write_text("fastapi==0.101.0\n", encoding="utf-8")
+            needs, h3 = setup_os.should_rebuild_gateway(root, image_exists=True)
+            self.assertTrue(needs)
+            self.assertNotEqual(h1, h3)
+
 
 if __name__ == "__main__":
     unittest.main()
