@@ -131,6 +131,203 @@ def run_cmd(
     )
 
 
+def _find_windows_user_home_from_wsl() -> Path | None:
+    """Locate the matching Windows user home (/mnt/c/Users/<user>) when running inside WSL2."""
+    users_root = Path("/mnt/c/Users")
+    if not users_root.exists():
+        return None
+    wsl_user = os.getenv("USER") or Path.home().name
+    candidate = users_root / wsl_user
+    if candidate.exists() and candidate.is_dir():
+        return candidate
+    # Fallback: check if any non-system user directory already has .locomo.agent
+    skip_names = {"Public", "Default", "Default User", "All Users"}
+    for entry in sorted(users_root.iterdir()):
+        if entry.is_dir() and entry.name not in skip_names and (entry / ".locomo.agent").exists():
+            return entry
+    return None
+
+
+def _detect_wsl_from_windows() -> tuple[bool, str | None]:
+    """Detect whether WSL2 is available when running on Windows host."""
+    res = run_cmd(["wsl", "-l", "-q"], check=False)
+    if res.returncode != 0 or not res.stdout.strip():
+        return False, None
+    # Strip null bytes emitted by UTF-16LE wsl.exe output
+    distros = [line.replace("\x00", "").strip() for line in res.stdout.splitlines()]
+    distros = [d for d in distros if d and not d.lower().startswith("docker-desktop")]
+    if not distros:
+        return False, None
+    return True, distros[0]
+
+
+def detect_hosts(os_family: str | None = None, *, check_docker: bool = True) -> dict:
+    """Detect all hosts available on this machine (win, wsl2, docker, mac, linux)."""
+    if os_family is None:
+        sys_name = platform.system().lower()
+        if sys_name == "linux":
+            is_wsl = bool(os.getenv("WSL_DISTRO_NAME"))
+            if not is_wsl:
+                try:
+                    is_wsl = "microsoft" in Path("/proc/version").read_text(encoding="utf-8", errors="ignore").lower()
+                except OSError:
+                    pass
+            os_family = "wsl" if is_wsl else "linux"
+        elif sys_name == "windows":
+            os_family = "windows"
+        elif sys_name == "darwin":
+            os_family = "macos"
+        else:
+            os_family = sys_name
+
+    hosts: list[str] = []
+    win_home: Path | None = None
+    wsl_distro: str | None = os.getenv("WSL_DISTRO_NAME") or None
+
+    if os_family == "wsl":
+        hosts.append("wsl2")
+        if not wsl_distro:
+            wsl_distro = "Ubuntu"
+        win_home = _find_windows_user_home_from_wsl()
+        if win_home is not None:
+            hosts.append("windows")
+    elif os_family == "windows":
+        hosts.append("windows")
+        win_home = Path.home().resolve()
+        has_wsl, detected_distro = _detect_wsl_from_windows()
+        if has_wsl:
+            hosts.append("wsl2")
+            wsl_distro = detected_distro
+    elif os_family == "macos":
+        hosts.append("macos")
+    else:
+        hosts.append("linux")
+
+    docker_available = False
+    if check_docker:
+        res = run_cmd(["docker", "info"], check=False)
+        docker_available = res.returncode == 0
+        if docker_available:
+            hosts.append("docker")
+
+    return {
+        "current_os": os_family,
+        "hosts_detected": hosts,
+        "has_windows": "windows" in hosts,
+        "has_wsl2": "wsl2" in hosts,
+        "has_docker": docker_available,
+        "wsl_distro": wsl_distro,
+        "windows_user_home": str(win_home) if win_home else None,
+        "windows_mirror_home": str(win_home / ".locomo.agent") if win_home else None,
+    }
+
+
+def resolve_host_topology(host_info: dict, *, force_standalone_windows: bool = False) -> dict:
+    """Apply SSoT policy: when both Windows and WSL2 exist, WSL2 is SSoT and Windows is Mirror Bridge."""
+    has_win = bool(host_info.get("has_windows"))
+    has_wsl2 = bool(host_info.get("has_wsl2"))
+    current = host_info.get("current_os")
+
+    if has_win and has_wsl2 and not force_standalone_windows:
+        return {
+            "topology": "dual_wsl2_ssot_win_mirror",
+            "ssot_host": "wsl2",
+            "mirror_hosts": ["windows"],
+            "role_here": "ssot" if current == "wsl" else "mirror_bridge",
+            "sync_windows_mirror": current == "wsl" and bool(host_info.get("windows_mirror_home")),
+        }
+
+    return {
+        "topology": f"standalone_{current}",
+        "ssot_host": current,
+        "mirror_hosts": [],
+        "role_here": "ssot",
+        "sync_windows_mirror": False,
+    }
+
+
+def _to_windows_drive_path(path: Path) -> str:
+    """Convert /mnt/c/Users/... to C:\\Users\\... for Windows bridge metadata."""
+    s = str(path).replace("/", "\\")
+    m = re.match(r"^\\mnt\\([a-zA-Z])\\(.*)$", s)
+    if m:
+        return f"{m.group(1).upper()}:\\{m.group(2)}"
+    return s
+
+
+def sync_windows_mirror_bridge(
+    repo_root: Path,
+    wsl_home: Path,
+    win_mirror_home: Path,
+    *,
+    wsl_distro: str = "Ubuntu",
+    dry_run: bool = False,
+) -> dict:
+    """Sync thin Windows Mirror Bridge (cli/ + mirror-bridge.json + README.md) and detect split-brain docs."""
+    split_brain_items: list[str] = []
+    win_docs = win_mirror_home / "docs"
+    if win_docs.exists():
+        for entry in sorted(win_docs.iterdir()):
+            split_brain_items.append(entry.name)
+
+    win_cli_src = repo_root / "cli"
+    win_cli_dst = win_mirror_home / "cli"
+    win_cli_files = ("locomo.py", "locomo.cmd", "locomo.ps1")
+
+    win_home_str = _to_windows_drive_path(win_mirror_home)
+    bridge_meta = {
+        "architecture": f"Locomo Agent OS v{OS_VERSION} - Dual Environment Bridge",
+        "os_version": OS_VERSION,
+        "gateway_version": GATEWAY_VERSION,
+        "mirror_type": "windows_host_bridge",
+        "ssot_host": "wsl2",
+        "wsl_distro": wsl_distro,
+        "wsl_home": str(wsl_home),
+        "unc_path": f"\\\\wsl.localhost\\{wsl_distro}{str(wsl_home).replace('/', chr(92))}",
+        "gateway_url": "http://localhost:8000",
+        "memory_access": {
+            "short_term_cortex": "http://localhost:8000/memory/cortex",
+            "long_term_vector": "http://localhost:8000/memory/query",
+            "direct_fs_docs": f"\\\\wsl.localhost\\{wsl_distro}{str(wsl_home).replace('/', chr(92))}\\docs",
+        },
+        "execution_policy": {
+            "tier_1_primary": "Docker Container (docker compose exec <service> <cmd>)",
+            "tier_2_secondary": "WSL2 Linux Shell (wsl <cmd>)",
+            "tier_3_fallback": "Windows Native Host Tools (powershell / dotnet)",
+        },
+        "cli_windows_path": f"{win_home_str}\\cli",
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    readme_text = (
+        f"# Locomo Agent OS v{OS_VERSION} -- Windows Host Mirror Bridge\n\n"
+        "Folder ini adalah **Mirror Bridge** pada host Windows.\n"
+        "**Single Source of Truth (SSoT)** berada di WSL2.\n\n"
+        "## Aturan Arsitektur Dual-Host\n"
+        f"- **WSL2 SSoT:** `{wsl_home}` (`{bridge_meta['unc_path']}`)\n"
+        f"- **Gateway API:** `http://localhost:8000`\n"
+        f"- **Windows CLI:** `{win_home_str}\\cli\\locomo.cmd` atau `locomo.ps1`\n"
+        "- Jangan menulis `cortex.json`, `changelog.md`, atau kredensial ke folder `docs/` Windows ini;\n"
+        "  seluruh state proyek dikelola di WSL2 SSoT melalui Gateway API atau path UNC WSL2.\n"
+    )
+
+    if not dry_run:
+        win_cli_dst.mkdir(parents=True, exist_ok=True)
+        for fname in win_cli_files:
+            src = win_cli_src / fname
+            if src.exists():
+                shutil.copy2(src, win_cli_dst / fname)
+        (win_mirror_home / "mirror-bridge.json").write_text(
+            json.dumps(bridge_meta, indent=2) + "\n", encoding="utf-8"
+        )
+        (win_mirror_home / "README.md").write_text(readme_text, encoding="utf-8")
+
+    return {
+        "windows_mirror_home": str(win_mirror_home),
+        "cli_synced": list(win_cli_files),
+        "split_brain_docs_detected": split_brain_items,
+    }
+
+
 def detect_os_env(custom_home: str | None = None) -> dict:
     """Detect runtime OS (windows/wsl/linux/macos) and resolve LOCOMO_HOME."""
     sys_name = platform.system().lower()
@@ -835,9 +1032,14 @@ def upsert_cortex_states(locomo_home: Path, *, dry_run: bool = False, sync_db: b
             continue
         normalized, changed = normalize_cortex_payload(raw)
         if changed and not dry_run:
-            tmp_path = cortex_file.with_suffix(".json.tmp")
-            tmp_path.write_text(json.dumps(normalized, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-            os.replace(tmp_path, cortex_file)
+            try:
+                tmp_path = cortex_file.with_suffix(".json.tmp")
+                tmp_path.write_text(json.dumps(normalized, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+                os.replace(tmp_path, cortex_file)
+            except PermissionError:
+                # Directory is readable by host user but owned by container root
+                container_fallback_projects.append(project_code)
+                continue
         normalized_records.append(
             {
                 "project_code": project_code,
@@ -1011,7 +1213,8 @@ def register_cli_path(locomo_home: Path, os_family: str, *, dry_run: bool = Fals
                 pass
 
     export_line = f'export PATH="{cli_dir}:$PATH"'
-    for rc_name in (".bashrc", ".zshrc"):
+    updated_rc = False
+    for rc_name in (".bashrc", ".zshrc", ".profile"):
         rc_path = Path.home() / rc_name
         if rc_path.exists():
             content = rc_path.read_text(encoding="utf-8", errors="ignore")
@@ -1019,6 +1222,11 @@ def register_cli_path(locomo_home: Path, os_family: str, *, dry_run: bool = Fals
                 with open(rc_path, "a", encoding="utf-8") as f:
                     f.write(f"\n# Locomo Agent OS CLI\n{export_line}\n")
                 log(f"PATH CLI ditambahkan ke {rc_path}")
+            updated_rc = True
+    if not updated_rc:
+        rc_path = Path.home() / ".profile"
+        rc_path.write_text(f"# Locomo Agent OS CLI\n{export_line}\n", encoding="utf-8")
+        log(f"PATH CLI dibuat di {rc_path}")
 
 
 def verify_gateway_health(timeout_s: int = 45) -> dict:
@@ -1068,6 +1276,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--force", action="store_true", help="Allow --mode new even if existing markers exist")
     parser.add_argument("--skip-ollama-pull", action="store_true", help="Skip pulling qwen3-embedding:0.6b")
     parser.add_argument("--skip-docker", action="store_true", help="Only sync files/cortex without Docker steps")
+    parser.add_argument("--skip-windows-mirror", action="store_true", help="Skip syncing Windows Mirror Bridge when running from WSL2")
+    parser.add_argument("--force-standalone-windows", action="store_true", help="Install full standalone stack on Windows even when WSL2 is detected")
     return parser.parse_args(argv)
 
 
@@ -1077,9 +1287,45 @@ def main(argv: list[str] | None = None) -> int:
     env_info = detect_os_env(args.home)
     locomo_home: Path = env_info["locomo_home"]
 
-    log(f"OS Terdeteksi: {env_info['os_family']} | LOCOMO_HOME: {locomo_home}")
-
     use_docker = not args.skip_docker
+    host_info = detect_hosts(env_info["os_family"], check_docker=use_docker)
+    topology = resolve_host_topology(host_info, force_standalone_windows=args.force_standalone_windows)
+
+    log(
+        f"Host Terdeteksi: {host_info['hosts_detected']} | "
+        f"Topologi: {topology['topology']} | "
+        f"SSoT: {topology['ssot_host']} | "
+        f"Peran di sini: {topology['role_here']}"
+    )
+    log(f"LOCOMO_HOME: {locomo_home}")
+
+    # When invoked on Windows host and WSL2 is present, enforce Windows as Mirror Bridge only
+    if topology["role_here"] == "mirror_bridge":
+        wsl_distro = host_info.get("wsl_distro") or "Ubuntu"
+        mirror_plan = sync_windows_mirror_bridge(
+            repo_root,
+            Path("/home") / Path.home().name / ".locomo.agent",
+            locomo_home,
+            wsl_distro=wsl_distro,
+            dry_run=args.dry_run,
+        )
+        if mirror_plan["split_brain_docs_detected"]:
+            warn(
+                f"Terdeteksi file/folder nyasar di Windows mirror docs/ (potensi split-brain dengan WSL2 SSoT): "
+                f"{mirror_plan['split_brain_docs_detected']}"
+            )
+        if args.dry_run:
+            print(json.dumps({
+                "dry_run": True,
+                "hosts": host_info,
+                "topology": topology,
+                "mirror_plan": mirror_plan,
+            }, indent=2, default=str))
+        else:
+            register_cli_path(locomo_home, env_info["os_family"], dry_run=False)
+            log("Windows Mirror Bridge selesai disinkronkan ke WSL2 SSoT (stack Docker tetap di WSL2).")
+        return 0
+
     if use_docker:
         check_docker_ready()
 
@@ -1098,14 +1344,30 @@ def main(argv: list[str] | None = None) -> int:
         f"volumes={detection['matched_volumes']})"
     )
 
+    should_sync_mirror = topology["sync_windows_mirror"] and not args.skip_windows_mirror
+    win_mirror_path = Path(host_info["windows_mirror_home"]) if should_sync_mirror and host_info.get("windows_mirror_home") else None
+
     if args.dry_run:
         sync_res = sync_source_files(repo_root, locomo_home, mode, dry_run=True)
         env_map = prepare_env_file(locomo_home, mode, dry_run=True, check_docker=use_docker)
         container_plan = sync_containers(locomo_home, dry_run=True) if use_docker else {}
         cortex_plan = upsert_cortex_states(locomo_home, dry_run=True, sync_db=False)
+        mirror_plan = (
+            sync_windows_mirror_bridge(
+                repo_root,
+                locomo_home,
+                win_mirror_path,
+                wsl_distro=host_info.get("wsl_distro") or "Ubuntu",
+                dry_run=True,
+            )
+            if win_mirror_path
+            else None
+        )
         summary = {
             "dry_run": True,
             "os": env_info["os_family"],
+            "hosts": host_info,
+            "topology": topology,
             "locomo_home": str(locomo_home),
             "mode": mode,
             "detection": detection,
@@ -1114,6 +1376,7 @@ def main(argv: list[str] | None = None) -> int:
             "db_name": env_map["POSTGRES_DB"],
             "container_plan": container_plan,
             "cortex_plan": cortex_plan,
+            "windows_mirror_plan": mirror_plan,
         }
         print(json.dumps(summary, indent=2, default=str))
         return 0
@@ -1137,6 +1400,21 @@ def main(argv: list[str] | None = None) -> int:
         log(f"Gateway Health OK: {json.dumps(health['health'])}")
     else:
         cortex_res = upsert_cortex_states(locomo_home, dry_run=False, sync_db=False)
+
+    if win_mirror_path:
+        mirror_res = sync_windows_mirror_bridge(
+            repo_root,
+            locomo_home,
+            win_mirror_path,
+            wsl_distro=host_info.get("wsl_distro") or "Ubuntu",
+            dry_run=False,
+        )
+        log(f"Windows Mirror Bridge disinkronkan: {mirror_res['windows_mirror_home']}")
+        if mirror_res["split_brain_docs_detected"]:
+            warn(
+                f"Split-brain terdeteksi di Windows mirror docs/ (tidak dihapus otomatis): "
+                f"{mirror_res['split_brain_docs_detected']}"
+            )
 
     register_cli_path(locomo_home, env_info["os_family"], dry_run=False)
     write_version_marker(repo_root, locomo_home, mode)

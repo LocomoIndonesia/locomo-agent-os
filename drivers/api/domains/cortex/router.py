@@ -200,6 +200,46 @@ def init_project(data: ProjectInit, request: Request):
         except Exception as e:
             print(f"[Project Init] Failed to generate initial repo-map: {e}")
 
+    # Tier 2 Context: Auto-index lightweight project bootstrap summary into locomo_memory (non-fatal)
+    memory_indexed = False
+    try:
+        stack_str = json.dumps(data.tech_stack, ensure_ascii=False) if data.tech_stack else "{}"
+        summary_text = scrub_dlp_text(
+            f"Project initialized: {data.project_name} ({safe_code}). "
+            f"Role: {data.project_role or 'standalone'}. "
+            f"WSL path: {data.wsl_path or 'n/a'}. Windows path: {data.windows_path or 'n/a'}. "
+            f"Tech stack: {stack_str}."
+        )
+        norm_summary = " ".join(summary_text.split())
+        content_hash = hashlib.sha256(norm_summary.encode("utf-8")).hexdigest()
+        with db_connection() as conn:
+            cur = conn.cursor()
+            try:
+                cur.execute(
+                    "SELECT id FROM cognitive_memories WHERE project_code = %s AND content_hash = %s LIMIT 1;",
+                    (safe_code, content_hash),
+                )
+                if cur.fetchone():
+                    memory_indexed = True
+                else:
+                    emb = validate_embedding_dim(generate_embedding(summary_text), "init_project")
+                    meta = {
+                        "source": "project_init",
+                        "agent_name": agent_name,
+                        "stored_at": datetime.now().isoformat(),
+                    }
+                    cur.execute(
+                        "INSERT INTO cognitive_memories (project_code, memory_type, content, metadata, embedding_v2, embedding_v2_model, embedding_version, content_hash) "
+                        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                        (safe_code, "project_bootstrap", summary_text, Json(meta), emb, settings.EMBEDDING_MODEL, 2, content_hash),
+                    )
+                    conn.commit()
+                    memory_indexed = True
+            finally:
+                cur.close()
+    except Exception as exc:
+        logger.warning("[Project Init] Skipped initial memory indexing for %s: %s", safe_code, exc)
+
     return {
         "status": "success",
         "project": safe_code,
@@ -209,6 +249,7 @@ def init_project(data: ProjectInit, request: Request):
         "parent_project_code": data.parent_project_code,
         "workspace_root": data.workspace_root,
         "project_role": data.project_role or "standalone",
+        "memory_indexed": memory_indexed,
         "last_agent": agent_name
     }
 

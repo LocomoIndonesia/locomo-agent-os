@@ -3,8 +3,6 @@
 
 name: locomo-agent-gateway
 
-version: '3.8'
-
 services:
   pgvector-db:
     container_name: locomo-pgvector-db
@@ -18,6 +16,11 @@ services:
       - POSTGRES_USER=${POSTGRES_USER:-locomo}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       - POSTGRES_DB=${POSTGRES_DB:-locomo_memory}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${POSTGRES_USER:-locomo} -d ${POSTGRES_DB:-locomo_memory}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     restart: unless-stopped
 
   ollama-local:
@@ -38,18 +41,22 @@ services:
       - "127.0.0.1:8001:8001"     # WebSocket
       - "127.0.0.1:18889:18889"   # A2A Agent-to-Agent (Port 18789 reserved for OpenClaw Gateway)
     depends_on:
-      - pgvector-db
-      - ollama-local
+      pgvector-db:
+        condition: service_healthy
+      ollama-local:
+        condition: service_started
     environment:
       - DATABASE_URL=postgresql://${POSTGRES_USER:-locomo}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@pgvector-db:5432/${POSTGRES_DB:-locomo_memory}
-      - OLLAMA_URL=http://ollama-local:11434
-      - EMBEDDING_MODEL=qwen3-embedding:0.6b
-      - EMBEDDING_DIM=1024
+      - OLLAMA_URL=${OLLAMA_URL:-http://ollama-local:11434}
+      - EMBEDDING_MODEL=${EMBEDDING_MODEL:-qwen3-embedding:0.6b}
+      - EMBEDDING_DIM=${EMBEDDING_DIM:-1024}
+      - EMBEDDING_COLUMN=${EMBEDDING_COLUMN:-embedding_v2}
       - LOCOMO_HOME=/root/.locomo.agent
       - LOCOMO_ENV=production
       - LOCOMO_INSIDE_GATEWAY=1
-      - GEMINI_API_KEY=
-      - GEMINI_MODEL=gemini-1.5-flash
+      - COGNITIVE_API_KEY=${COGNITIVE_API_KEY:-}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-1.5-flash}
     volumes:
       - ./api:/app
       - ../:/root/.locomo.agent:rw

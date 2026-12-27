@@ -103,6 +103,64 @@ class SetupOSTestCase(unittest.TestCase):
             self.assertEqual(upgraded["current_phase"], "ACT")
             self.assertEqual(upgraded["active_tasks"][0]["title"], "Preserve me")
 
+    def test_multi_host_topology_wsl2_ssot_rule(self):
+        # Dual host from WSL2 -> WSL2 is SSoT, sync Windows mirror
+        topo_wsl = setup_os.resolve_host_topology({
+            "current_os": "wsl",
+            "has_windows": True,
+            "has_wsl2": True,
+            "windows_mirror_home": "/mnt/c/Users/alice/.locomo.agent",
+        })
+        self.assertEqual(topo_wsl["topology"], "dual_wsl2_ssot_win_mirror")
+        self.assertEqual(topo_wsl["ssot_host"], "wsl2")
+        self.assertEqual(topo_wsl["role_here"], "ssot")
+        self.assertTrue(topo_wsl["sync_windows_mirror"])
+
+        # Dual host from Windows -> Windows is mirror bridge only
+        topo_win = setup_os.resolve_host_topology({
+            "current_os": "windows",
+            "has_windows": True,
+            "has_wsl2": True,
+            "windows_mirror_home": "C:\\Users\\alice\\.locomo.agent",
+        })
+        self.assertEqual(topo_win["topology"], "dual_wsl2_ssot_win_mirror")
+        self.assertEqual(topo_win["ssot_host"], "wsl2")
+        self.assertEqual(topo_win["role_here"], "mirror_bridge")
+        self.assertFalse(topo_win["sync_windows_mirror"])
+
+        # Linux-only -> standalone SSoT
+        topo_linux = setup_os.resolve_host_topology({
+            "current_os": "linux",
+            "has_windows": False,
+            "has_wsl2": False,
+            "windows_mirror_home": None,
+        })
+        self.assertEqual(topo_linux["topology"], "standalone_linux")
+        self.assertEqual(topo_linux["ssot_host"], "linux")
+        self.assertEqual(topo_linux["role_here"], "ssot")
+        self.assertFalse(topo_linux["sync_windows_mirror"])
+
+    def test_sync_windows_mirror_bridge_preserves_and_flags_split_brain(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wsl_home = Path(tmp) / "wsl_home" / ".locomo.agent"
+            win_home = Path(tmp) / "mnt" / "c" / "Users" / "alice" / ".locomo.agent"
+            (win_home / "docs" / "legacy-proj").mkdir(parents=True)
+            (win_home / "docs" / "legacy-proj" / "cortex.json").write_text('{"version": "12.0"}', encoding="utf-8")
+
+            res = setup_os.sync_windows_mirror_bridge(
+                REPO_ROOT, wsl_home, win_home, wsl_distro="Ubuntu", dry_run=False
+            )
+            self.assertEqual(res["split_brain_docs_detected"], ["legacy-proj"])
+            # Split-brain user data MUST NOT be deleted automatically
+            self.assertTrue((win_home / "docs" / "legacy-proj" / "cortex.json").exists())
+            # Bridge files must be synced
+            for fname in ("locomo.py", "locomo.cmd", "locomo.ps1"):
+                self.assertTrue((win_home / "cli" / fname).exists())
+            bridge = json.loads((win_home / "mirror-bridge.json").read_text(encoding="utf-8"))
+            self.assertEqual(bridge["os_version"], setup_os.OS_VERSION)
+            self.assertEqual(bridge["ssot_host"], "wsl2")
+            self.assertEqual(bridge["wsl_distro"], "Ubuntu")
+
 
 if __name__ == "__main__":
     unittest.main()

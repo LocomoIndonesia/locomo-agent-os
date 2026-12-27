@@ -4,7 +4,7 @@ import sys
 
 DB_URL = os.getenv("DATABASE_URL", "")
 
-print(f"Connecting to: {DB_URL}")
+print("Connecting to PostgreSQL database...")
 
 def run_migrations():
     conn = psycopg2.connect(DB_URL)
