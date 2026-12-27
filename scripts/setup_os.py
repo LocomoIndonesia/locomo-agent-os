@@ -66,6 +66,9 @@ MIGRATION_SQL_FILES = (
     "drivers/api/migrate_gel_f_embedding_meta.sql",
     "drivers/api/migrate_v12_5_fixes.sql",
     "drivers/api/migrate_v12_5_os_control_plane.sql",
+    "drivers/api/migrate_p0_file_locks_scope.sql",
+    "drivers/api/migrate_p1_hybrid_memory.sql",
+    "drivers/api/migrate_p2_skills_hygiene.sql",
     "drivers/api/task_registry.sql",
 )
 CORE_SYNC_DIRS = (

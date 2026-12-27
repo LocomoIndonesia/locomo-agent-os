@@ -22,6 +22,10 @@ SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\bAIza[0-9A-Za-z_-]{30,}\b"),
     re.compile(r"\bsk-(?:proj-|live-|test-|or-v1-)?[A-Za-z0-9_-]{20,}\b"),
     re.compile(r"\blkl_(?:tok|sess)_[A-Za-z0-9._-]{12,}\b"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"),
+    re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),
+    re.compile(r"(?i)\b((?:(?:POSTGRES_)?PASSWORD|API_KEY|SECRET_KEY|ACCESS_TOKEN)\s*=\s*)['\"]?[^\s'\";]+['\"]?"),
     re.compile(r"\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|amqp)://[^:\s/@]+:[^@\s]+@[^\s]+"),
     re.compile(r"(?i)(Authorization\s*:\s*Bearer\s+)[^\s\"']+"),
 )

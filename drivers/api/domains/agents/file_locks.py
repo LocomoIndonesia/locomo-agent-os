@@ -35,15 +35,16 @@ def acquire_locks(
         # 1. Bersihkan kunci expired terlebih dahulu
         cur.execute("DELETE FROM file_locks WHERE expires_at < NOW();")
 
-        # 2. Cek apakah ada file yang sedang dikunci oleh agen LAIN
+        # 2. Cek apakah ada file yang sedang dikunci oleh agen LAIN di proyek yang SAMA
         placeholders = ",".join(["%s"] * len(files))
         cur.execute(f"""
             SELECT file_path, agent_id, expires_at
             FROM file_locks
-            WHERE file_path IN ({placeholders})
+            WHERE project_code = %s
+              AND file_path IN ({placeholders})
               AND agent_id != %s
               AND expires_at > NOW();
-        """, (*files, agent_id))
+        """, (project_code, *files, agent_id))
 
         conflicts = cur.fetchall()
         if conflicts:
@@ -60,13 +61,13 @@ def acquire_locks(
                 "conflicts": conflict_details
             }
 
-        # 3. Kunci seluruh berkas (UPSERT jika agen yang sama memperbarui sewa)
+        # 3. Kunci seluruh berkas (UPSERT terisolasi per project_code + file_path)
         expires_at = datetime.now() + timedelta(seconds=ttl_seconds)
         for f_path in files:
             cur.execute("""
                 INSERT INTO file_locks (file_path, project_code, agent_id, task_id, acquired_at, expires_at)
                 VALUES (%s, %s, %s, %s, NOW(), NOW() + (%s || ' seconds')::INTERVAL)
-                ON CONFLICT (file_path) DO UPDATE SET
+                ON CONFLICT (project_code, file_path) DO UPDATE SET
                     agent_id    = EXCLUDED.agent_id,
                     task_id     = COALESCE(EXCLUDED.task_id, file_locks.task_id),
                     expires_at  = NOW() + (%s || ' seconds')::INTERVAL;

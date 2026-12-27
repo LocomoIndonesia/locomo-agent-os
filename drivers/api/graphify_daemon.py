@@ -171,6 +171,8 @@ def build_unified_context_bundle(conn, project_code: str, locomo_home: str, task
         "tech_stack": {},
         "allowed_tools": [],
         "active_tasks": [],
+        "open_errors": [],
+        "relevant_memories": [],
         "structural_skeleton": "",
         "recent_changelog": [],
         "token_estimate": 0
@@ -190,14 +192,14 @@ def build_unified_context_bundle(conn, project_code: str, locomo_home: str, task
         except Exception as _exc:
             logger.debug("ignored %s", _exc)
 
-    # 2. Ambil Task Aktif dari Database
+    # 2. Ambil Task Aktif dari task_registry (orchestration SSoT) + fallback project_tasks
     if conn:
         try:
             cur = conn.cursor()
             cur.execute("""
-                SELECT id, title, status, priority, source_agent
-                FROM project_tasks
-                WHERE project_code = %s AND status IN ('TODO', 'IN_PROGRESS', 'BLOCKED', 'PENDING_APPROVAL')
+                SELECT task_id, label, status, complexity_score, worker_id
+                FROM task_registry
+                WHERE project_code = %s AND status IN ('PENDING', 'IN_PROGRESS', 'STALE', 'BLOCKED')
                 ORDER BY created_at DESC LIMIT 5;
             """, (project_code,))
             rows = cur.fetchall()
@@ -206,12 +208,69 @@ def build_unified_context_bundle(conn, project_code: str, locomo_home: str, task
                     "id": str(r[0]),
                     "title": r[1],
                     "status": r[2],
-                    "priority": r[3],
-                    "agent": r[4]
+                    "complexity": r[3],
+                    "agent": r[4],
+                })
+            if not rows:
+                cur.execute("""
+                    SELECT id, title, status, priority, source_agent
+                    FROM project_tasks
+                    WHERE project_code = %s AND status IN ('TODO', 'IN_PROGRESS', 'BLOCKED', 'PENDING_APPROVAL')
+                    ORDER BY created_at DESC LIMIT 5;
+                """, (project_code,))
+                for r in cur.fetchall():
+                    bundle["active_tasks"].append({
+                        "id": str(r[0]),
+                        "title": r[1],
+                        "status": r[2],
+                        "priority": r[3],
+                        "agent": r[4],
+                    })
+            cur.close()
+        except Exception as _exc:
+            logger.debug("ignored %s", _exc)
+
+        # 2b. Ambil error_traces berstatus OPEN terbaru
+        try:
+            cur = conn.cursor()
+            cur.execute("""
+                SELECT id, agent_name, message, created_at
+                FROM error_traces
+                WHERE project_code = %s AND status = 'OPEN'
+                ORDER BY created_at DESC LIMIT 5;
+            """, (project_code,))
+            for r in cur.fetchall():
+                bundle["open_errors"].append({
+                    "id": str(r[0]),
+                    "agent": r[1],
+                    "message": (r[2] or "")[:240],
+                    "created_at": str(r[3]),
                 })
             cur.close()
         except Exception as _exc:
             logger.debug("ignored %s", _exc)
+
+        # 2c. Ambil memori semantik relevan jika task_focus diberikan (non-fatal)
+        if task_focus:
+            try:
+                cur = conn.cursor()
+                cur.execute("""
+                    SELECT content, memory_type,
+                           ts_rank(to_tsvector('simple', coalesce(content, '')), plainto_tsquery('simple', %s)) AS rank
+                    FROM cognitive_memories
+                    WHERE project_code = %s
+                    ORDER BY rank DESC, created_at DESC
+                    LIMIT 3;
+                """, (task_focus, project_code))
+                for r in cur.fetchall():
+                    bundle["relevant_memories"].append({
+                        "content": (r[0] or "")[:300],
+                        "memory_type": r[1],
+                        "fts_rank": float(r[2] or 0.0),
+                    })
+                cur.close()
+            except Exception as _exc:
+                logger.debug("ignored %s", _exc)
 
     # 3. Baca Structural Skeleton
     repo_map_path = os.path.join(project_docs_dir, "repo-map.txt")

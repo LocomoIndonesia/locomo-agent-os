@@ -161,6 +161,9 @@ def api_log_tool_usage(data: ToolLogPayload, request: Request):
     Mencatat eksekusi tool ke tabel tool_usage_log untuk analitik performa dan observabilitas OS.
     """
     agent_name = _resolve_agent_name(request, data.agent_id)
+    from core.dlp import scrub_dlp_text
+    safe_cmd = scrub_dlp_text(data.command_used) if data.command_used else data.command_used
+    safe_args = scrub_dlp_text(data.args_summary) if data.args_summary else data.args_summary
     conn = get_db_connection(register=False)
     cur = conn.cursor()
     cur.execute("""
@@ -170,7 +173,7 @@ def api_log_tool_usage(data: ToolLogPayload, request: Request):
         RETURNING id, used_at;
     """, (
         data.project_code, data.tool_name, agent_name, data.session_id,
-        data.command_used, data.args_summary, data.exit_code, data.duration_ms,
+        safe_cmd, safe_args, data.exit_code, data.duration_ms,
         data.success, data.env_target or "dev"
     ))
     row = cur.fetchone()

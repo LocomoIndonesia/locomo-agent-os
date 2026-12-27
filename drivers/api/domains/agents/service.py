@@ -360,8 +360,13 @@ async def check_agent_health(conn, agent_id: str, locomo_home: Optional[str] = N
     env["PATH"] = f"{locomo_bin}:{env.get('PATH', '')}"
 
     try:
-        process = await asyncio.create_subprocess_shell(
-            cmd,
+        if any(tok in cmd for tok in (";", "&&", "||", "|", "`", "$(")):
+            raise ValueError("health_check_cmd contains disallowed shell metacharacters")
+        argv = shlex.split(cmd)
+        if not argv:
+            raise ValueError("health_check_cmd is empty")
+        process = await asyncio.create_subprocess_exec(
+            *argv,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             env=env

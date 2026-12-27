@@ -113,21 +113,23 @@ def _handle_stale_task(task: dict) -> None:
     retry_count = task.get("retry_count")
     fallback_chain = task.get("fallback_chain") or []
 
+    from types import SimpleNamespace
+    watchdog_req = SimpleNamespace(headers={"x-agent-name": "task-watchdog"})
     if new_status == "BLOCKED":
         msg = f"[ESCALATION_GATE] Task {task_id} ('{label}') BLOCKED setelah {retry_count} retries. Butuh intervensi manusia."
         if project_code:
             try:
-                append_error(LogPayload(project_code=project_code, message=msg))
+                append_error(LogPayload(project_code=project_code, message=msg, agent_name="task-watchdog"), request=watchdog_req)
             except Exception as _exc:
-                logger.debug("ignored %s", _exc)
+                logger.warning("watchdog append_error failed: %s", _exc)
     elif new_status == "STALE":
         next_worker = fallback_chain[0] if fallback_chain else "None"
         msg = f"[WATCHDOG] Task {task_id} ('{label}') STALE (retry #{retry_count}). Fallback worker berikutnya: {next_worker}."
         if project_code:
             try:
-                append_changelog(LogPayload(project_code=project_code, message=msg))
+                append_changelog(LogPayload(project_code=project_code, message=msg, agent_name="task-watchdog"), request=watchdog_req)
             except Exception as _exc:
-                logger.debug("ignored %s", _exc)
+                logger.warning("watchdog append_changelog failed: %s", _exc)
 
 # ── Startup & Lifecycle Event ─────────────────────────────────────────────────
 @app.on_event("startup")

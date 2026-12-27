@@ -106,6 +106,10 @@ def api_search_skills(
         for r in rows:
             sim = float(r[8])
             if sim >= threshold:
+                s_cnt = int(r[6] or 0)
+                f_cnt = int(r[7] or 0)
+                reliability = (s_cnt + 1.0) / (s_cnt + f_cnt + 2.0)
+                rank_score = sim * 0.85 + reliability * 0.15
                 results.append({
                     "slug": r[0],
                     "title": r[1],
@@ -113,10 +117,14 @@ def api_search_skills(
                     "category": r[3],
                     "source_agent": r[4],
                     "version": r[5],
-                    "success_count": r[6],
-                    "failure_count": r[7],
-                    "similarity": round(sim, 4)
+                    "success_count": s_cnt,
+                    "failure_count": f_cnt,
+                    "similarity": round(sim, 4),
+                    "reliability": round(reliability, 4),
+                    "rank_score": round(rank_score, 4),
                 })
+
+        results.sort(key=lambda item: item["rank_score"], reverse=True)
 
         return {
             "query": q,
@@ -220,7 +228,7 @@ def api_list_skill_catalog(category: Optional[str] = None):
         cur.execute(f"""
             SELECT ws.slug, ws.title, ws.category, ws.source_agent, ws.version,
                    ws.success_count, ws.failure_count,
-                   CASE WHEN wse.id IS NOT NULL THEN TRUE ELSE FALSE END as is_embedded
+                   CASE WHEN wse.embedding_v2 IS NOT NULL THEN TRUE ELSE FALSE END as is_embedded
             FROM wiki_skills ws
             LEFT JOIN wiki_skill_embeddings wse ON ws.id = wse.skill_id
             {cat_filter}

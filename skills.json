@@ -1,7 +1,7 @@
 {
-  "version": "10.2.0-master",
+  "version": "12.5.0",
   "name": "Locomo Agent OS — Universal AI Software Factory",
-  "description": "5-Layer Full Cognitive Architecture V2.0 with Trinity Pattern Memory, Evals & Hooks, and Model Routing.",
+  "description": "Cognitive Gateway v12.5 with isolated per-project cortex, local pgvector embeddings (AD-015, qwen3-embedding:0.6b, 1024-dim), and zero-exposure keylocker (AD-017).",
   "kernel": "skills/kernel.md",
   "os_dir": ".locomo.agent",
   "legacy_os_dir": ".antigravity",

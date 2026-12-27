@@ -34,7 +34,9 @@ def emit_event(
     2. PostgreSQL table (project_event_stream)
     """
     agent = source_agent or "system"
-    data = payload or {}
+    from core.dlp import scrub_dlp_text, scrub_mcp_args_for_log
+    raw_data = payload or {}
+    data = scrub_mcp_args_for_log(raw_data) if isinstance(raw_data, dict) else {"value": scrub_dlp_text(str(raw_data))}
     ts_iso = datetime.now().isoformat()
 
     event_record = {
@@ -188,7 +190,10 @@ def async_compact_task_events(project_code: str, task_id: Optional[str] = None, 
     for ev in events:
         action_summaries.append(f"- [{ev.get('source_agent', 'agent')}] {ev.get('action')}: {json.dumps(ev.get('payload', {}))[:100]}")
     
-    episodic_content = f"Episodic Memory for Project [{project_code}] Task [{task_id or 'GENERAL'}]:\n" + "\n".join(action_summaries)
+    from core.dlp import scrub_dlp_text
+    episodic_content = scrub_dlp_text(
+        f"Episodic Memory for Project [{project_code}] Task [{task_id or 'GENERAL'}]:\n" + "\n".join(action_summaries)
+    )
 
     # 1. Catat ke changelog jika signifikan
     try:

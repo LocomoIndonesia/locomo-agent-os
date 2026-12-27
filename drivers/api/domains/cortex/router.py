@@ -773,6 +773,8 @@ class MemoryStore(BaseModel):
 @router.post("/memory/store")
 def store_memory(data: MemoryStore, request: Request):
     agent_name = _resolve_agent_name(request, data.agent_name)
+    safe_code = validate_project_code(data.project_code, allow_global=False)
+    data.project_code = safe_code
     data.content = scrub_dlp_text(data.content or "")
     meta = data.metadata.copy() if data.metadata else {}
     meta["agent_name"] = agent_name
@@ -823,21 +825,100 @@ def store_memory(data: MemoryStore, request: Request):
 
 
 class MemoryQuery(BaseModel):
-    project_code: str
-    query:        str
-    top_k:        int = 3
-    agent_name:   Optional[str] = None
+    project_code:   str
+    query:          str
+    top_k:          int = 3
+    agent_name:     Optional[str] = None
+    memory_type:    Optional[str] = None
+    min_score:      float = 0.0
+    hybrid:         bool = True
+    recency_weight: float = 0.1
+
+
+def _rank_hybrid_memories(
+    candidates: list[dict],
+    *,
+    top_k: int,
+    min_score: float = 0.0,
+    hybrid: bool = True,
+    recency_weight: float = 0.1,
+    rrf_k: int = 60,
+) -> list[dict]:
+    """Rank candidate memories using RRF over vector similarity + FTS rank + recency decay."""
+    import math
+    if not candidates:
+        return []
+
+    now_dt = datetime.now()
+    vec_order = sorted(candidates, key=lambda c: c.get("vector_score", 0.0), reverse=True)
+    vec_rank = {c["id"]: idx + 1 for idx, c in enumerate(vec_order)}
+
+    fts_order = sorted(candidates, key=lambda c: c.get("fts_score", 0.0), reverse=True)
+    fts_rank = {
+        c["id"]: idx + 1
+        for idx, c in enumerate(fts_order)
+        if c.get("fts_score", 0.0) > 0.0
+    }
+
+    scored = []
+    for c in candidates:
+        v_score = float(c.get("vector_score", 0.0))
+        if v_score < min_score:
+            continue
+        f_score = float(c.get("fts_score", 0.0))
+        created = c.get("created_at")
+        age_days = 0.0
+        if created is not None:
+            try:
+                created_naive = created.replace(tzinfo=None) if getattr(created, "tzinfo", None) else created
+                age_days = max(0.0, (now_dt - created_naive).total_seconds() / 86400.0)
+            except Exception:
+                age_days = 0.0
+        recency = math.exp(-age_days / 90.0)
+
+        if hybrid:
+            rrf = 1.0 / (rrf_k + vec_rank[c["id"]])
+            if c["id"] in fts_rank:
+                rrf += 1.0 / (rrf_k + fts_rank[c["id"]])
+            final_score = round(v_score * (1.0 - recency_weight) + recency * recency_weight + rrf, 6)
+        else:
+            final_score = round(v_score, 6)
+
+        scored.append({
+            "id": str(c["id"]),
+            "content": c["content"],
+            "metadata": c["metadata"],
+            "score": final_score,
+            "vector_score": round(v_score, 6),
+            "fts_score": round(f_score, 6),
+            "source_embedding": c.get("source_embedding", "v2"),
+        })
+
+    scored.sort(key=lambda r: r["score"], reverse=True)
+    return scored[:top_k]
 
 
 @router.post("/memory/query")
 def query_memory(data: MemoryQuery, request: Request):
     agent_name = _resolve_agent_name(request, data.agent_name)
+    safe_code = validate_project_code(data.project_code, allow_global=False)
     embedding = generate_embedding(data.query)
     embedding = validate_embedding_dim(embedding, "generate_embedding")
 
     mode = f"v2_{settings.EMBEDDING_MODEL}_{settings.EMBEDDING_DIM}"
-    rows = []
+    fetch_k = max(data.top_k * 3, 15) if data.hybrid else data.top_k
+    candidates: list[dict] = []
+    seen_ids: set[str] = set()
     needs_legacy_fallback = False
+
+    type_clause = "AND memory_type = %(mtype)s" if data.memory_type else ""
+    base_params = {
+        "emb": embedding,
+        "code": safe_code,
+        "qtext": data.query,
+        "k": fetch_k,
+        "mtype": data.memory_type,
+    }
 
     with db_connection() as conn:
         cur = conn.cursor()
@@ -848,30 +929,65 @@ def query_memory(data: MemoryQuery, request: Request):
             except Exception:
                 conn.rollback()
 
-            cur.execute("""
-                SELECT content, metadata, 1 - (embedding_v2 <=> %(emb)s::vector) AS similarity
+            cur.execute(f"""
+                SELECT id, content, metadata, created_at,
+                       1 - (embedding_v2 <=> %(emb)s::vector) AS similarity,
+                       ts_rank(to_tsvector('simple', coalesce(content, '')), plainto_tsquery('simple', %(qtext)s)) AS fts_score
                 FROM cognitive_memories
-                WHERE project_code = %(code)s AND embedding_v2 IS NOT NULL
-                ORDER BY embedding_v2 <=> %(emb)s::vector LIMIT %(k)s
-            """, {"emb": embedding, "code": data.project_code, "k": data.top_k})
-            rows = cur.fetchall()
+                WHERE project_code = %(code)s
+                  AND embedding_v2 IS NOT NULL
+                  {type_clause}
+                ORDER BY embedding_v2 <=> %(emb)s::vector
+                LIMIT %(k)s
+            """, base_params)
+            v2_rows = cur.fetchall()
+            for r in v2_rows:
+                rid = str(r[0])
+                seen_ids.add(rid)
+                candidates.append({
+                    "id": rid,
+                    "content": r[1],
+                    "metadata": r[2],
+                    "created_at": r[3],
+                    "vector_score": float(r[4]) if r[4] is not None else 0.0,
+                    "fts_score": float(r[5]) if r[5] is not None else 0.0,
+                    "source_embedding": "v2",
+                })
 
-            if not rows:
-                cur.execute("SELECT 1 FROM cognitive_memories WHERE project_code = %s AND embedding IS NOT NULL LIMIT 1;", (data.project_code,))
+            # Fill remaining slots from legacy v1 embeddings when project has mixed v2/v1 rows
+            if len(v2_rows) < data.top_k:
+                cur.execute(
+                    f"""
+                    SELECT 1 FROM cognitive_memories
+                    WHERE project_code = %(code)s
+                      AND embedding IS NOT NULL
+                      AND embedding_v2 IS NULL
+                      {type_clause}
+                    LIMIT 1;
+                    """,
+                    base_params,
+                )
                 needs_legacy_fallback = bool(cur.fetchone())
         finally:
             cur.close()
 
         if not needs_legacy_fallback:
-            _record_project_agent(conn, data.project_code, agent_name)
+            _record_project_agent(conn, safe_code, agent_name)
 
-    # Fallback aman ke kolom legacy 1536-dim bila proyek arsip belum di-backfill
+    # Fallback aman ke kolom legacy 1536-dim bila proyek arsip belum sepenuhnya di-backfill
     if needs_legacy_fallback:
         leg_emb = generate_embedding(
             data.query,
             model=settings.LEGACY_EMBEDDING_MODEL,
             expected_dim=settings.LEGACY_EMBEDDING_DIM,
         )
+        leg_params = {
+            "emb": leg_emb,
+            "code": safe_code,
+            "qtext": data.query,
+            "k": fetch_k,
+            "mtype": data.memory_type,
+        }
         with db_connection() as conn:
             cur = conn.cursor()
             try:
@@ -880,20 +996,55 @@ def query_memory(data: MemoryQuery, request: Request):
                     cur.execute("SET LOCAL hnsw.iterative_scan = relaxed_order;")
                 except Exception:
                     conn.rollback()
-                cur.execute("""
-                    SELECT content, metadata, 1 - (embedding <=> %(emb)s::vector) AS similarity
+                cur.execute(f"""
+                    SELECT id, content, metadata, created_at,
+                           1 - (embedding <=> %(emb)s::vector) AS similarity,
+                           ts_rank(to_tsvector('simple', coalesce(content, '')), plainto_tsquery('simple', %(qtext)s)) AS fts_score
                     FROM cognitive_memories
-                    WHERE project_code = %(code)s AND embedding IS NOT NULL
-                    ORDER BY embedding <=> %(emb)s::vector LIMIT %(k)s
-                """, {"emb": leg_emb, "code": data.project_code, "k": data.top_k})
-                rows = cur.fetchall()
-                mode = f"v1_fallback_{settings.LEGACY_EMBEDDING_MODEL}_{settings.LEGACY_EMBEDDING_DIM}"
+                    WHERE project_code = %(code)s
+                      AND embedding IS NOT NULL
+                      AND embedding_v2 IS NULL
+                      {type_clause}
+                    ORDER BY embedding <=> %(emb)s::vector
+                    LIMIT %(k)s
+                """, leg_params)
+                for r in cur.fetchall():
+                    rid = str(r[0])
+                    if rid in seen_ids:
+                        continue
+                    seen_ids.add(rid)
+                    candidates.append({
+                        "id": rid,
+                        "content": r[1],
+                        "metadata": r[2],
+                        "created_at": r[3],
+                        "vector_score": float(r[4]) if r[4] is not None else 0.0,
+                        "fts_score": float(r[5]) if r[5] is not None else 0.0,
+                        "source_embedding": "v1_legacy",
+                    })
+                mode = (
+                    "hybrid_v2_v1_fallback"
+                    if any(c["source_embedding"] == "v2" for c in candidates)
+                    else f"v1_fallback_{settings.LEGACY_EMBEDDING_MODEL}_{settings.LEGACY_EMBEDDING_DIM}"
+                )
             finally:
                 cur.close()
-            _record_project_agent(conn, data.project_code, agent_name)
+            _record_project_agent(conn, safe_code, agent_name)
 
-    results = [{"content": r[0], "metadata": r[1], "score": float(r[2])} for r in rows]
-    return {"status": "success", "data": results, "agent": agent_name, "embedding_mode": mode}
+    results = _rank_hybrid_memories(
+        candidates,
+        top_k=data.top_k,
+        min_score=data.min_score,
+        hybrid=data.hybrid,
+        recency_weight=data.recency_weight,
+    )
+    return {
+        "status": "success",
+        "data": results,
+        "agent": agent_name,
+        "embedding_mode": mode,
+        "hybrid": data.hybrid,
+    }
 
 
 # ── Cognitive Memory Operations & Backfill Control (Tahap 1 locomo.vision) ────

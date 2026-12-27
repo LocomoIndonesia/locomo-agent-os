@@ -179,10 +179,9 @@ def ingest_skills_from_library(
     Mendukung incremental indexing berbasis SHA-256 content_hash.
     """
     if not db_url:
-        db_url = os.environ.get(
-            "DATABASE_URL",
-            "postgresql://locomo:locomo_secret@locomo-pgvector-db:5432/locomo_memory_dev"
-        )
+        db_url = os.environ.get("DATABASE_URL") or settings.DB_URL
+    if not db_url:
+        raise RuntimeError("DATABASE_URL wajib diisi untuk ingest_skills_from_library (fail-closed).")
 
     if not os.path.exists(library_path):
         return {
@@ -279,20 +278,25 @@ def ingest_skills_from_library(
             ))
             skill_id = cur.fetchone()[0]
 
-            # Upsert ke wiki_skill_embeddings.embedding_v2 jika embedding berhasil
-            if emb:
+            # AD-015: Fail explicitly if embedding generation fails (zero silent unembedded upserts)
+            if not emb:
+                conn.rollback()
+                errors.append(f"{entry}: gagal menghasilkan embedding_v2 ({EMBEDDING_MODEL}) dari Ollama")
+                continue
+
+            # Upsert ke wiki_skill_embeddings.embedding_v2 tanpa placeholder zero-vector legacy 1536-dim
+            cur.execute("""
+                UPDATE wiki_skill_embeddings
+                SET embedding_v2       = %s,
+                    embedding_v2_model = %s,
+                    embedded_at        = CURRENT_TIMESTAMP
+                WHERE skill_id = %s;
+            """, (emb, EMBEDDING_MODEL, skill_id))
+            if cur.rowcount == 0:
                 cur.execute("""
-                    UPDATE wiki_skill_embeddings
-                    SET embedding_v2       = %s,
-                        embedding_v2_model = %s,
-                        embedded_at        = CURRENT_TIMESTAMP
-                    WHERE skill_id = %s;
-                """, (emb, EMBEDDING_MODEL, skill_id))
-                if cur.rowcount == 0:
-                    cur.execute("""
-                        INSERT INTO wiki_skill_embeddings (skill_id, embedding, embedding_v2, embedding_v2_model, embedded_at, model_used)
-                        VALUES (%s, array_fill(0::real, ARRAY[1536])::vector, %s, %s, CURRENT_TIMESTAMP, %s);
-                    """, (skill_id, emb, EMBEDDING_MODEL, EMBEDDING_MODEL))
+                    INSERT INTO wiki_skill_embeddings (skill_id, embedding_v2, embedding_v2_model, embedded_at, model_used)
+                    VALUES (%s, %s, %s, CURRENT_TIMESTAMP, %s);
+                """, (skill_id, emb, EMBEDDING_MODEL, EMBEDDING_MODEL))
 
             conn.commit()
             total_ingested += 1

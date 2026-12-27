@@ -521,7 +521,7 @@ def api_complete_task(data: TaskCompletePayload):
         "task_id": str(row[0]),
         "project_code": row[1],
         "label": row[2],
-        "status": row[3],
+        "task_status": row[3],
         "completed_at": str(row[4])
     }
 
