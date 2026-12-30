@@ -4,6 +4,7 @@ import os
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 API_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -24,7 +25,7 @@ class TestWaveBCheckpointAndMCP(unittest.TestCase):
                 rec2 = audit_chain.write_audit_checkpoint(checkpoint_dir=tmp)
             self.assertEqual(rec1["mode"], "standalone")
             self.assertEqual(rec1["head_hash"], "a" * 64)
-            lines = open(rec1["checkpoint_file"], encoding="utf-8").read().strip().splitlines()
+            lines = Path(rec1["checkpoint_file"]).read_text(encoding="utf-8").strip().splitlines()
             self.assertEqual(len(lines), 2)
             self.assertEqual(json.loads(lines[0])["checked"], 42)
             self.assertEqual(rec1["checkpoint_file"], rec2["checkpoint_file"])

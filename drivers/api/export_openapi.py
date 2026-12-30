@@ -127,6 +127,14 @@ def generate_openapi_artifacts():
         f.write(md_text)
     print(f"✅ Saved API Map Markdown to: {map_path}")
 
+    # Simpan juga di docs/architecture/API_MAP.md (repo SSoT)
+    repo_arch_dir = os.path.abspath(os.path.join(api_dir, "../../docs/architecture"))
+    if os.path.exists(repo_arch_dir):
+        arch_map_path = os.path.join(repo_arch_dir, "API_MAP.md")
+        with open(arch_map_path, "w", encoding="utf-8") as f:
+            f.write(md_text)
+        print(f"✅ Synced API Map Markdown to: {arch_map_path}")
+
     # Simpan juga di .docs/v12/
     docs_dir = os.path.abspath(os.path.join(api_dir, "../../../.docs/v12"))
     if os.path.exists(docs_dir):

@@ -135,7 +135,7 @@ def install_mcp(app, api):
         "registry_invoke_tool": ("api_invoke_tool", "ToolInvokePayload"),
     }
     read_only = {"get_cortex_state", "query_memory", "get_memory_status", "list_worker_agents", "lookup_symbol", "list_active_tasks", "list_projects", "registry_list_services", "registry_discover_tools"}
-    non_destructive = read_only | {"ensure_project_context"}
+    non_destructive = read_only | {"ensure_project_context", "get_repo_map"}
 
     @server.list_tools()
     async def list_tools():
@@ -147,7 +147,7 @@ def install_mcp(app, api):
             openWorldHint=tool["name"] in {"semantic_ask", "query_memory", "store_memory", "delegate_to_worker_agent", "create_orchestration_task", "registry_invoke_tool"},
         )) for tool in selected_manifest_tools]
         # Dynamically attach ACTIVE services configured with expose_mode='eager' (AD-018)
-        eager_fn = api.get("list_eager_mcp_tools")
+        eager_fn = api.get("list_eager_mcp_tools") if active_profile != "core" else None
         if eager_fn:
             try:
                 eager_items = await run_in_threadpool(eager_fn)

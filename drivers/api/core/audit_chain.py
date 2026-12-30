@@ -10,9 +10,16 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Optional
+
+try:
+    import fcntl
+except ImportError:  # Windows fallback
+    fcntl = None  # type: ignore[assignment]
 
 from core.database import get_db_connection
 from core.dlp import scrub_dlp_text
@@ -275,8 +282,6 @@ def write_audit_checkpoint(
     - When `locomo.keylocker` is active & permitted, callers pass `signer(payload_str)`
       returning `{"signature": ..., "signer_ref": ...}`.
     """
-    import os
-    from pathlib import Path
     from core.config import settings
 
     result = verify_audit_chain(limit=limit)
@@ -305,7 +310,14 @@ def write_audit_checkpoint(
         record["signer_ref"] = sig_info.get("signer_ref")
 
     with target.open("a", encoding="utf-8") as fh:
-        fh.write(_canonical_json(record) + "\n")
+        if fcntl is not None:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        try:
+            fh.write(_canonical_json(record) + "\n")
+            fh.flush()
+        finally:
+            if fcntl is not None:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
     try:
         os.chmod(target, 0o600)
     except OSError:
