@@ -1254,17 +1254,45 @@ def api_rollback_cortex(data: CortexRollbackPayload, request: Request):
     return res
 
 
+def _enrich_bundle_with_ontology(bundle: Dict[str, Any], project_code: str, task_focus: Optional[str]) -> Dict[str, Any]:
+    """Additively enrich Context Compiler bundle with ontology entities, workflow & gates (Q9)."""
+    try:
+        from kernel.ontology import resolve_entities_in_text
+        from kernel.packs import load_all_packs
+
+        packs = load_all_packs(project_code=project_code, locomo_home=settings.LOCOMO_HOME)
+        focus_text = " ".join(
+            [
+                task_focus or "",
+                " ".join(str(t.get("label", "")) for t in (bundle.get("active_tasks") or [])[:5]),
+            ]
+        ).strip()
+        bundle["canonical_entities"] = resolve_entities_in_text(packs["ontology"], focus_text)
+        wf = packs["workflows"][0] if packs["workflows"] else None
+        bundle["active_workflow"] = wf.metadata.name if wf else None
+        bundle["required_gates"] = [
+            g.id
+            for vp in packs["verifiers"]
+            for g in vp.gates
+        ]
+        bundle["mcp_profile"] = "core"
+    except Exception as exc:
+        logger.warning("Ontology enrichment skipped for %s: %s", project_code, exc)
+    return bundle
+
+
 # ── Context Optimizer v2 & Precision Symbol Endpoints (Fase 3) ────────────────
 @router.get("/context/{project_code}/bundle")
 def api_get_context_bundle(project_code: str, task_focus: Optional[str] = None):
     """
     Menyajikan Unified Context Bundle (~600 token) untuk konsumsi instan para Worker Agents.
     Merangkum Cortex state, Active Tasks, Tech Stack & Allowed Tools, Structural AST Skeleton, dan 3 Changelog terakhir.
+    Diperkaya secara aditif dengan canonical_entities, active_workflow, required_gates & mcp_profile (Q9).
     """
     conn = get_db_connection(register=False)
     bundle = build_unified_context_bundle(conn, project_code, settings.LOCOMO_HOME, task_focus)
     conn.close()
-    return bundle
+    return _enrich_bundle_with_ontology(bundle, project_code, task_focus)
 
 
 @router.post("/context/bundle")
@@ -1272,7 +1300,7 @@ def api_post_context_bundle(data: ContextBundlePayload):
     conn = get_db_connection(register=False)
     bundle = build_unified_context_bundle(conn, data.project_code, settings.LOCOMO_HOME, data.task_focus)
     conn.close()
-    return bundle
+    return _enrich_bundle_with_ontology(bundle, data.project_code, data.task_focus)
 
 
 def _do_symbol_lookup(project_code: str, query: str, x_runtime_os: str = "wsl") -> Dict[str, Any]:

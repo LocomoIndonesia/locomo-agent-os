@@ -1,0 +1,33 @@
+apiVersion: locomo.workflow/v1
+kind: WorkflowPack
+metadata:
+  name: feature-sdlc-standard
+  version: "1.0.0"
+  description: "Standard declarative SDLC workflow for AI coding tasks."
+
+states:
+  - name: PLANNED
+    allowed_roles: ["architect", "owner"]
+  - name: IN_PROGRESS
+    allowed_roles: ["coder", "worker"]
+    requires_lock: true
+  - name: VERIFYING
+    allowed_roles: ["system", "tester"]
+    required_gates: ["unit_tests", "diff_scope", "no_sql_in_router"]
+  - name: COMPLETED
+    terminal: true
+
+transitions:
+  - from: PLANNED
+    to: IN_PROGRESS
+    requires_permit: true
+  - from: IN_PROGRESS
+    to: VERIFYING
+    requires_evidence: ["changed_files", "summary"]
+  - from: VERIFYING
+    to: COMPLETED
+    requires_all_gates_pass: true
+  - from: VERIFYING
+    to: IN_PROGRESS
+    on_gate_failure: true
+    max_retries: 3

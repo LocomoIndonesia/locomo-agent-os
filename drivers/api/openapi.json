@@ -1607,7 +1607,7 @@
           "Cortex"
         ],
         "summary": "Api Get Context Bundle",
-        "description": "Menyajikan Unified Context Bundle (~600 token) untuk konsumsi instan para Worker Agents.\nMerangkum Cortex state, Active Tasks, Tech Stack & Allowed Tools, Structural AST Skeleton, dan 3 Changelog terakhir.",
+        "description": "Menyajikan Unified Context Bundle (~600 token) untuk konsumsi instan para Worker Agents.\nMerangkum Cortex state, Active Tasks, Tech Stack & Allowed Tools, Structural AST Skeleton, dan 3 Changelog terakhir.\nDiperkaya secara aditif dengan canonical_entities, active_workflow, required_gates & mcp_profile (Q9).",
         "operationId": "api_get_context_bundle_context__project_code__bundle_get",
         "parameters": [
           {

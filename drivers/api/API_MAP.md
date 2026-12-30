@@ -504,6 +504,7 @@ Pencarian simbol via payload POST (kompatibel MCP dan REST).
 
 Menyajikan Unified Context Bundle (~600 token) untuk konsumsi instan para Worker Agents.
 Merangkum Cortex state, Active Tasks, Tech Stack & Allowed Tools, Structural AST Skeleton, dan 3 Changelog terakhir.
+Diperkaya secara aditif dengan canonical_entities, active_workflow, required_gates & mcp_profile (Q9).
 
 **Parameters:**
 

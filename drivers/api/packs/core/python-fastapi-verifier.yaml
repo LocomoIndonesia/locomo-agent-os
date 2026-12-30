@@ -1,0 +1,26 @@
+apiVersion: locomo.verifier/v1
+kind: VerifierGatePack
+metadata:
+  name: python-fastapi-clean-arch
+  version: "1.0.0"
+  description: "Default verifier gates for Python/FastAPI repositories."
+
+gates:
+  - id: unit_tests
+    type: command
+    run: "python3 -m unittest discover -s tests -p 'test_*.py'"
+    expect_exit_code: 0
+    timeout_seconds: 120
+    blocking: true
+
+  - id: diff_scope
+    type: envelope_check
+    assert: "changed_files subset_of execution_envelope.writable_paths"
+    blocking: true
+
+  - id: no_sql_in_router
+    type: static_rule
+    target_glob: "domains/*/router.py"
+    forbid_pattern: "\\.execute\\("
+    message: "Move raw SQL into domain service layer; routers should remain thin."
+    blocking: false

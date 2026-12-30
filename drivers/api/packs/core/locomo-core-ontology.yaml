@@ -1,0 +1,102 @@
+apiVersion: locomo.ontology/v1
+kind: OntologyPack
+metadata:
+  name: locomo-core-ontology
+  version: "1.0.0"
+  description: "Canonical operational ontology for Locomo Agent OS control plane."
+
+entities:
+  - name: Project
+    description: "Isolated workspace boundary registered in Locomo Central Brain."
+    aliases: ["workspace", "repo", "project_code"]
+    source_of_truth: "db:os_projects"
+    key_fields: ["project_code", "wsl_path", "windows_path"]
+    invariants:
+      - id: project_isolation_required
+        rule: "Every task, lock, and memory operation must declare an explicit project_code."
+        severity: HARD
+    allowed_actions:
+      - action: "project.ensure"
+        capability: "memory.read"
+        risk: LOW
+
+  - name: Task
+    description: "Atomic unit of work executed by an AI coding agent under a fencing token."
+    aliases: ["ticket", "work_item", "task_id"]
+    source_of_truth: "db:task_registry"
+    key_fields: ["task_id", "project_code", "status", "fencing_token"]
+    invariants:
+      - id: fencing_token_required
+        rule: "Heartbeat and completion must carry the active fencing_token from claim."
+        severity: HARD
+      - id: evidence_before_complete
+        rule: "COMPLETED requires verifier_exit_code == 0 when verifier_cmd is defined."
+        severity: HARD
+    allowed_actions:
+      - action: "tasks.claim"
+        capability: "tasks.claim"
+        risk: MEDIUM
+      - action: "tasks.complete"
+        capability: "tasks.complete"
+        risk: MEDIUM
+
+  - name: FileLock
+    description: "Project-scoped atomic advisory lease preventing concurrent file edits."
+    aliases: ["lock", "file_lease"]
+    source_of_truth: "db:file_locks"
+    key_fields: ["project_code", "file_path", "agent_id"]
+    invariants:
+      - id: composite_lock_scope
+        rule: "File locks are uniquely scoped by (project_code, file_path)."
+        severity: HARD
+    allowed_actions:
+      - action: "locks.acquire"
+        capability: "locks.acquire"
+        risk: MEDIUM
+      - action: "locks.release"
+        capability: "locks.release"
+        risk: MEDIUM
+
+  - name: Memory
+    description: "Local-first semantic memory chunk embedded with qwen3-embedding:0.6b (1024-dim)."
+    aliases: ["cognitive_memory", "rag", "embedding"]
+    source_of_truth: "db:cognitive_memories"
+    key_fields: ["id", "project_code", "memory_type"]
+    invariants:
+      - id: ad015_embedding_dim
+        rule: "Canonical embeddings must use qwen3-embedding:0.6b with exactly 1024 dimensions (no pseudo-hash)."
+        severity: HARD
+      - id: ad017_no_plaintext_secret
+        rule: "Plaintext API keys, passwords, SSH keys, or .env secrets must never be stored in memory."
+        severity: HARD
+    allowed_actions:
+      - action: "memory.read"
+        capability: "memory.read"
+        risk: LOW
+      - action: "memory.write"
+        capability: "memory.write"
+        risk: MEDIUM
+
+  - name: Permit
+    description: "Short-lived authorization decision issued by Policy Kernel v1."
+    aliases: ["execution_permit", "pdr"]
+    source_of_truth: "db:execution_permits"
+    key_fields: ["permit_id", "trace_id", "decision", "status"]
+    invariants:
+      - id: no_permit_no_privileged_mutation
+        rule: "Enforced mutations must hold a valid ALLOW permit bound to the target project_code."
+        severity: HARD
+
+relations:
+  - from: Task
+    type: BELONGS_TO
+    to: Project
+    meaning: "Each task executes strictly within a single project boundary."
+  - from: FileLock
+    type: PROTECTS
+    to: Task
+    meaning: "Active locks guard files edited by an in-progress task."
+  - from: Permit
+    type: AUTHORIZES
+    to: Task
+    meaning: "Policy Kernel permits record authorization and post-execution evidence."
