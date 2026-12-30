@@ -509,6 +509,47 @@
         }
       }
     },
+    "/project/ensure": {
+      "post": {
+        "tags": [
+          "Cortex & Memory",
+          "Cortex"
+        ],
+        "summary": "Ensure Project Context",
+        "description": "Idempotent auto-init / auto-bootcheck / resync endpoint.\n\n- Jika project belum ada di `os_projects` -> auto-init (`INITIALIZED`).\n- Jika project sudah ada -> resync state terbaru (`RESYNCED`).\n- Membandingkan `client_version` terhadap `settings.GATEWAY_VERSION` untuk memicu\n  auto-update `.locomo` pointer & marker `AGENTS.md` bila berbeda.",
+        "operationId": "ensure_project_context_project_ensure_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectEnsurePayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/project/init": {
       "post": {
         "tags": [
@@ -7131,6 +7172,74 @@
         },
         "type": "object",
         "title": "PersonaUpdate"
+      },
+      "ProjectEnsurePayload": {
+        "properties": {
+          "project_code": {
+            "type": "string",
+            "title": "Project Code"
+          },
+          "project_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Name"
+          },
+          "wsl_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wsl Path"
+          },
+          "windows_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Windows Path"
+          },
+          "client_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Version"
+          },
+          "agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "project_code"
+        ],
+        "title": "ProjectEnsurePayload"
       },
       "ProjectInit": {
         "properties": {

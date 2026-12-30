@@ -13,6 +13,7 @@ Perintah:
   - locomo migrate <path> [--code CODE]
 """
 import os
+import re
 import sys
 import json
 import argparse
@@ -93,23 +94,45 @@ def get_current_project_code():
     return os.path.basename(os.getcwd()).lower().replace(" ", "-").replace("_", "-")
 
 
-BOOTSTRAP_START = "<!-- locomo-agent-os:bootstrap:start -->"
+BOOTSTRAP_START_PREFIX = "<!-- locomo-agent-os:bootstrap:start"
 BOOTSTRAP_END = "<!-- locomo-agent-os:bootstrap:end -->"
+BOOTSTRAP_BLOCK_RE = re.compile(
+    r"<!--\s*locomo-agent-os:bootstrap:start(?:\s+version=([^\s>]+))?\s*-->.*?<!--\s*locomo-agent-os:bootstrap:end\s*-->",
+    re.DOTALL,
+)
 UNIVERSAL_AGENT_FILES = ("AGENTS.md", "CLAUDE.md", "GEMINI.md", ".cursorrules")
 
 
-def generate_agents_md_content(project_code: str, project_name: str, wsl_path: str, windows_path: str) -> str:
-    return f"""{BOOTSTRAP_START}
-# Locomo Agent OS Auto-Boot & Continuity Rules (v12.5)
+def fetch_gateway_version() -> str:
+    try:
+        with urllib.request.urlopen(f"{GATEWAY_URL}/health", timeout=2) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            return str(data.get("version") or "12.5.0").strip()
+    except Exception:
+        return os.getenv("LOCOMO_OS_VERSION", "12.5.0").strip()
+
+
+def generate_agents_md_content(
+    project_code: str,
+    project_name: str,
+    wsl_path: str,
+    windows_path: str,
+    version: str = "",
+) -> str:
+    ver = (version or fetch_gateway_version()).strip()
+    start_marker = f"{BOOTSTRAP_START_PREFIX} version={ver} -->"
+    return f"""{start_marker}
+# Locomo Agent OS Auto-Boot & Continuity Rules (v{ver})
 
 Setiap kali sesi obrolan baru dimulai di dalam workspace ini, Agen AI apa pun (AntiGravity, Claude Code, Gemini CLI, Codex, Cursor, OpenCode, Aider, OpenClaw) **WAJIB** secara proaktif menjalankan protokol **Zero-Touch & Zero-Amnesia** sebelum menjawab user:
 
-## 1. Zero-Touch Auto-Boot Sequence
-- **Langkah 1: Sinkronisasi Status Kognitif**
-  - Panggil `GET {GATEWAY_URL}/memory/cortex?project_code={project_code}` (atau MCP tool `get_cortex_state`).
-  - Baca log terakhir di `~/.locomo.agent/docs/{project_code}/changelog.md` dan `error-traces.log`.
+## 1. Zero-Touch Auto-Boot Sequence (Auto-Init / Auto-Resync)
+- **Langkah 1: Auto-Load & Version Sync**
+  - Panggil `POST {GATEWAY_URL}/project/ensure` (atau MCP tool `ensure_project_context` / CLI `locomo ensure`).
+  - Jika project belum terdaftar -> otomatis diinisiasi (`INITIALIZED`); jika sudah ada -> resync (`RESYNCED`).
+  - Jika versi `.locomo` / `AGENTS.md` tertinggal dari Gateway -> otomatis diperbarui tanpa menimpa aturan kustom Anda.
 - **Langkah 2: Pelaporan Continuity di Awal Chat**
-  - **Locomo OS Mode**: `[OS_MODE: COGNITIVE v12.5]`
+  - **Locomo OS Mode**: `[OS_MODE: COGNITIVE v{ver}]`
   - **Active Project**: `{project_name}` (`{project_code}`)
   - **Current Phase / Last Work Done / Active Task**: (dari cortex & changelog)
 
@@ -131,26 +154,97 @@ Dilarang menulis API key, password, SSH key, atau `.env` produksi plaintext ke c
 """
 
 
-def inject_agent_bootstrap_files(target_path: str, block: str) -> list:
-    """Idempotently inject Locomo bootstrap block into universal AI agent instruction files."""
+def inject_agent_bootstrap_files(target_path: str, block: str, only_existing: bool = False) -> list:
+    """Idempotently inject/update Locomo bootstrap block, preserving all custom user rules."""
     written = []
     for fname in UNIVERSAL_AGENT_FILES:
         fpath = os.path.join(target_path, fname)
+        if only_existing and not os.path.exists(fpath):
+            continue
         if os.path.exists(fpath):
             existing = open(fpath, "r", encoding="utf-8", errors="ignore").read()
-            if BOOTSTRAP_START in existing and BOOTSTRAP_END in existing:
-                pre = existing.split(BOOTSTRAP_START, 1)[0].rstrip()
-                post = existing.split(BOOTSTRAP_END, 1)[1].lstrip()
+            match = BOOTSTRAP_BLOCK_RE.search(existing)
+            if match:
+                pre = existing[: match.start()].rstrip()
+                post = existing[match.end() :].lstrip()
                 parts = [p for p in (pre, block.strip(), post) if p]
                 updated = "\n\n".join(parts) + "\n"
             else:
                 updated = existing.rstrip() + "\n\n" + block.strip() + "\n"
+            if updated == existing:
+                continue
         else:
             updated = block.strip() + "\n"
         with open(fpath, "w", encoding="utf-8") as f:
             f.write(updated)
         written.append(fname)
     return written
+
+
+def sync_project_pointer_and_bootstrap(
+    target_path: str,
+    project_code: str,
+    project_name: str,
+    wsl_path: str,
+    windows_path: str,
+    gateway_version: str,
+) -> dict:
+    """Update `.locomo` and `AGENTS.md` marker ONLY when version differs (zero clobber)."""
+    pointer_path = os.path.join(target_path, ".locomo")
+    pointer_data = {}
+    if os.path.exists(pointer_path):
+        try:
+            with open(pointer_path, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+                if isinstance(loaded, dict):
+                    pointer_data = loaded
+        except Exception:
+            pointer_data = {}
+
+    pointer_updated = False
+    current_ver = str(pointer_data.get("os_version") or "").strip()
+    if (
+        not os.path.exists(pointer_path)
+        or current_ver != gateway_version
+        or pointer_data.get("bootstrap_version") != gateway_version
+    ):
+        # Preserve all existing custom keys (e.g., context_boundary)
+        pointer_data.setdefault("project_code", project_code)
+        pointer_data.setdefault("project_name", project_name)
+        pointer_data.setdefault("wsl_path", wsl_path)
+        pointer_data.setdefault("windows_path", windows_path)
+        pointer_data["gateway_url"] = GATEWAY_URL
+        pointer_data["os_version"] = gateway_version
+        pointer_data["bootstrap_version"] = gateway_version
+        with open(pointer_path, "w", encoding="utf-8") as f:
+            json.dump(pointer_data, f, indent=2)
+            f.write("\n")
+        pointer_updated = True
+
+    updated_agent_files = []
+    agents_path = os.path.join(target_path, "AGENTS.md")
+    needs_bootstrap = True
+    if os.path.exists(agents_path):
+        content = open(agents_path, "r", encoding="utf-8", errors="ignore").read()
+        match = BOOTSTRAP_BLOCK_RE.search(content)
+        if match and (match.group(1) or "").strip() == gateway_version:
+            needs_bootstrap = False
+
+    if needs_bootstrap:
+        block = generate_agents_md_content(
+            project_code, project_name, wsl_path, windows_path, version=gateway_version
+        )
+        updated_agent_files = inject_agent_bootstrap_files(target_path, block, only_existing=True)
+        if "AGENTS.md" not in updated_agent_files and not os.path.exists(agents_path):
+            with open(agents_path, "w", encoding="utf-8") as f:
+                f.write(block.strip() + "\n")
+            updated_agent_files.append("AGENTS.md")
+
+    return {
+        "pointer_updated": pointer_updated,
+        "updated_agent_files": updated_agent_files,
+        "version": gateway_version,
+    }
 
 
 def init_cmd(args):
@@ -190,21 +284,24 @@ def init_cmd(args):
     except Exception as e:
         print(f"[!] Warning: Gagal menghubungi Gateway di {GATEWAY_URL} ({e}). Melanjutkan pembuatan file lokal...")
 
-    # 2. Write .locomo pointer
+    # 2. Write .locomo pointer (with version metadata)
+    gw_version = fetch_gateway_version()
     pointer_file = os.path.join(target_path, ".locomo")
     pointer_data = {
         "project_code": project_code,
         "project_name": project_name,
         "wsl_path": wsl_path,
         "windows_path": windows_path,
-        "gateway_url": GATEWAY_URL
+        "gateway_url": GATEWAY_URL,
+        "os_version": gw_version,
+        "bootstrap_version": gw_version,
     }
     with open(pointer_file, "w", encoding="utf-8") as f:
         json.dump(pointer_data, f, indent=2)
-    print(f"[+] File pointer dibuat: {pointer_file}")
+    print(f"[+] File pointer dibuat: {pointer_file} (v{gw_version})")
 
     # 3. Idempotently inject universal agent bootstrap files
-    block = generate_agents_md_content(project_code, project_name, wsl_path, windows_path)
+    block = generate_agents_md_content(project_code, project_name, wsl_path, windows_path, version=gw_version)
     written_files = inject_agent_bootstrap_files(target_path, block)
     print(f"[+] Bootstrap lintas-agen disisipkan ke: {', '.join(written_files)}")
 
@@ -435,6 +532,59 @@ def log_cmd(args):
         print(f"[-] Gagal mencatat log: {e}")
 
 
+def ensure_cmd(args):
+    """Auto-init if missing in cognitive memory, or auto-bootcheck/resync + versioned pointer update."""
+    target_path = os.path.abspath(args.path or ".")
+    pointer_path = os.path.join(target_path, ".locomo")
+    pointer = {}
+    if os.path.exists(pointer_path):
+        try:
+            with open(pointer_path, "r", encoding="utf-8") as f:
+                pointer = json.load(f) or {}
+        except Exception:
+            pointer = {}
+
+    project_code = args.code or pointer.get("project_code") or os.path.basename(target_path).lower().replace(" ", "-").replace("_", "-")
+    project_name = args.name or pointer.get("project_name") or project_code
+    wsl_path = convert_to_wsl_path(target_path)
+    windows_path = convert_to_windows_path(target_path)
+    client_version = str(pointer.get("os_version") or "").strip() or None
+
+    payload = json.dumps({
+        "project_code": project_code,
+        "project_name": project_name,
+        "wsl_path": wsl_path,
+        "windows_path": windows_path,
+        "client_version": client_version,
+        "agent_name": "locomo-cli",
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        f"{GATEWAY_URL}/project/ensure",
+        data=payload,
+        headers={"Content-Type": "application/json", "X-Agent-Name": "locomo-cli"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            res = json.loads(resp.read().decode("utf-8"))
+    except Exception as e:
+        print(f"[-] Gagal menghubungi Gateway {GATEWAY_URL}/project/ensure: {e}")
+        sys.exit(1)
+
+    gw_version = str(res.get("gateway_version") or fetch_gateway_version()).strip()
+    sync_res = sync_project_pointer_and_bootstrap(
+        target_path, project_code, project_name, wsl_path, windows_path, gw_version
+    )
+    cortex = res.get("cortex") or {}
+    print(f"=== Locomo Ensure [{project_code}] ===")
+    print(f"[✓] Action: {res.get('action')} | Gateway v{gw_version}")
+    print(f"[✓] Cortex: Phase={cortex.get('current_phase', '?')} | Status={cortex.get('status', '?')} | Tasks={len(cortex.get('active_tasks') or [])}")
+    if sync_res["pointer_updated"] or sync_res["updated_agent_files"]:
+        print(f"[✓] Synced v{gw_version}: pointer={sync_res['pointer_updated']}, files={sync_res['updated_agent_files']}")
+    else:
+        print(f"[✓] Pointer & AGENTS.md sudah mutakhir (v{gw_version}, no-op).")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Locomo Agent OS v11 Unified CLI")
     subparsers = parser.add_subparsers(dest="command")
@@ -454,6 +604,12 @@ def main():
     # status
     p_status = subparsers.add_parser("status", help="Lihat status Cortex kognitif project")
     p_status.add_argument("--code", help="Kode unik project", default=None)
+
+    # ensure (auto-init / auto-resync / version sync)
+    p_ensure = subparsers.add_parser("ensure", help="Auto-init jika project baru atau auto-resync + update versi .locomo/AGENTS.md")
+    p_ensure.add_argument("path", default=".", nargs="?", help="Path direktori project")
+    p_ensure.add_argument("--code", help="Kode unik project", default=None)
+    p_ensure.add_argument("--name", help="Nama display project", default=None)
 
     # ask
     p_ask = subparsers.add_parser("ask", help="Tanyakan instruksi ke AI Model dengan Grounding Memori Proyek")
@@ -487,6 +643,8 @@ def main():
         migrate_cmd(args)
     elif args.command == "status":
         status_cmd(args)
+    elif args.command == "ensure":
+        ensure_cmd(args)
     elif args.command == "ask":
         ask_cmd(args)
     elif args.command == "models":

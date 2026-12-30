@@ -25,6 +25,14 @@ class ProjectInit(BaseModel):
     tech_stack:    Optional[Dict[str, str]] = None
     agent_name:    Optional[str] = None
 
+class ProjectEnsurePayload(BaseModel):
+    project_code:   str
+    project_name:   Optional[str] = None
+    wsl_path:       Optional[str] = None
+    windows_path:   Optional[str] = None
+    client_version: Optional[str] = None
+    agent_name:     Optional[str] = None
+
 class CortexTransition(BaseModel):
     project_code: str
     phase: str

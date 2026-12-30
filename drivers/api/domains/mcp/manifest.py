@@ -23,6 +23,22 @@ MCP_MANIFEST = {
             }
         },
         {
+            "name": "ensure_project_context",
+            "description": "Idempotent auto-init (jika project belum terdaftar) atau auto-bootcheck/resync (jika sudah ada), sekaligus mendeteksi apakah pointer .locomo & AGENTS.md perlu update versi",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project_code": {"type": "string"},
+                    "project_name": {"type": "string"},
+                    "wsl_path": {"type": "string"},
+                    "windows_path": {"type": "string"},
+                    "client_version": {"type": "string", "description": "Versi os_version/bootstrap_version dari file .locomo saat ini"},
+                    "agent_name": {"type": "string"}
+                },
+                "required": ["project_code"]
+            }
+        },
+        {
             "name": "get_cortex_state",
             "description": "Membaca status kognitif (fase aktif, task) sebuah project",
             "inputSchema": {

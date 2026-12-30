@@ -10,7 +10,7 @@ Dokumen ini dihasilkan secara otomatis sebagai **Single Source of Truth** peta A
 - [Agent Capabilities Hub](#agent-capabilities-hub) (2 endpoints)
 - [Agents & Tasks](#agents--tasks) (19 endpoints)
 - [Bootstrap & Version Sync](#bootstrap--version-sync) (5 endpoints)
-- [Cortex & Memory](#cortex--memory) (31 endpoints)
+- [Cortex & Memory](#cortex--memory) (32 endpoints)
 - [Event Bus & Live Stream Context](#event-bus--live-stream-context) (4 endpoints)
 - [Global Config](#global-config) (4 endpoints)
 - [Model Engine](#model-engine) (4 endpoints)
@@ -895,6 +895,26 @@ Store Memory
 **Request Body (`application/json`):**
 
 - Payload Model: `MemoryStore`
+
+**Responses:**
+
+- **`HTTP 200`**: Successful Response
+- **`HTTP 422`**: Validation Error
+
+---
+
+### `POST` `/project/ensure`
+
+Idempotent auto-init / auto-bootcheck / resync endpoint.
+
+- Jika project belum ada di `os_projects` -> auto-init (`INITIALIZED`).
+- Jika project sudah ada -> resync state terbaru (`RESYNCED`).
+- Membandingkan `client_version` terhadap `settings.GATEWAY_VERSION` untuk memicu
+  auto-update `.locomo` pointer & marker `AGENTS.md` bila berbeda.
+
+**Request Body (`application/json`):**
+
+- Payload Model: `ProjectEnsurePayload`
 
 **Responses:**
 

@@ -126,6 +126,98 @@ class ContextBundlePayload(BaseModel):
 
 
 
+@router.post("/project/ensure")
+def ensure_project_context(data: ProjectEnsurePayload, request: Request):
+    """Idempotent auto-init / auto-bootcheck / resync endpoint.
+
+    - Jika project belum ada di `os_projects` -> auto-init (`INITIALIZED`).
+    - Jika project sudah ada -> resync state terbaru (`RESYNCED`).
+    - Membandingkan `client_version` terhadap `settings.GATEWAY_VERSION` untuk memicu
+      auto-update `.locomo` pointer & marker `AGENTS.md` bila berbeda.
+    """
+    safe_code = validate_project_code(data.project_code, allow_global=False)
+    agent_name = _resolve_agent_name(request, data.agent_name)
+    gw_version = settings.GATEWAY_VERSION
+    os_version = settings.OS_VERSION
+    needs_update = (data.client_version or "").strip() != gw_version
+
+    with db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT project_code, project_name FROM os_projects WHERE project_code = %s;", (safe_code,))
+            existing = cur.fetchone()
+
+    if not existing:
+        init_res = init_project(
+            ProjectInit(
+                project_code=safe_code,
+                project_name=data.project_name or safe_code,
+                wsl_path=data.wsl_path,
+                windows_path=data.windows_path,
+                agent_name=agent_name,
+            ),
+            request=request,
+        )
+        cortex = get_cortex_state(safe_code)
+        return {
+            "status": "ok",
+            "action": "INITIALIZED",
+            "project_code": safe_code,
+            "project_name": data.project_name or safe_code,
+            "gateway_version": gw_version,
+            "os_version": os_version,
+            "pointer_needs_update": True,
+            "cortex": cortex,
+            "init_result": init_res,
+            "recent_changelog": [],
+            "recent_errors": [],
+        }
+
+    cortex = get_cortex_state(safe_code)
+    recent_changelog = []
+    recent_errors = []
+    with db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT content, metadata, created_at
+                FROM cognitive_memories
+                WHERE project_code = %s AND memory_type = 'changelog'
+                ORDER BY created_at DESC LIMIT 5;
+                """,
+                (safe_code,),
+            )
+            recent_changelog = [
+                {"content": r[0], "metadata": r[1] or {}, "created_at": str(r[2])}
+                for r in cur.fetchall()
+            ]
+            cur.execute(
+                """
+                SELECT content, metadata, created_at
+                FROM cognitive_memories
+                WHERE project_code = %s AND memory_type = 'error'
+                ORDER BY created_at DESC LIMIT 5;
+                """,
+                (safe_code,),
+            )
+            recent_errors = [
+                {"content": r[0], "metadata": r[1] or {}, "created_at": str(r[2])}
+                for r in cur.fetchall()
+            ]
+
+    return {
+        "status": "ok",
+        "action": "RESYNCED",
+        "project_code": safe_code,
+        "project_name": existing[1] or safe_code,
+        "gateway_version": gw_version,
+        "os_version": os_version,
+        "pointer_needs_update": needs_update,
+        "cortex": cortex,
+        "recent_changelog": recent_changelog,
+        "recent_errors": recent_errors,
+    }
+
+
 @router.post("/project/init")
 def init_project(data: ProjectInit, request: Request):
     agent_name = _resolve_agent_name(request, data.agent_name)

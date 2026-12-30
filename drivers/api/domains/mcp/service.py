@@ -65,6 +65,7 @@ def install_mcp(app, api):
     manifest = api["MCP_MANIFEST"]
     home = api["LOCOMO_HOME"]
     payload_calls = {
+        "ensure_project_context": ("ensure_project_context", "ProjectEnsurePayload"),
         "semantic_ask": ("api_semantic_ask", "SemanticAskPayload"),
         "transition_cortex": ("update_cortex_state", "CortexTransition"),
         "resolve_cortex_task": ("resolve_cortex_task", "CortexTaskResolvePayload"),
