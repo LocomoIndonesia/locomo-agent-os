@@ -58,6 +58,34 @@ def get_gateway_url():
 GATEWAY_URL = get_gateway_url()
 
 
+def _resolve_bearer_token() -> str:
+    for var in ("LOCOMO_PRINCIPAL_TOKEN", "COGNITIVE_API_KEY", "LOCOMO_API_KEY"):
+        val = os.getenv(var, "").strip()
+        if val:
+            return val
+    env_file = os.path.expanduser(os.getenv("LOCOMO_ENV_FILE", "~/.locomo.agent/drivers/.env"))
+    if os.path.isfile(env_file):
+        try:
+            with open(env_file, "r", encoding="utf-8", errors="ignore") as f:
+                for line in f:
+                    s = line.strip()
+                    if s.startswith("COGNITIVE_API_KEY="):
+                        return s.split("=", 1)[1].strip().strip(chr(34)).strip(chr(39))
+        except OSError:
+            pass
+    return ""
+
+
+def _auth_headers(extra=None):
+    headers = {"X-Agent-Name": "locomo-cli"}
+    tok = _resolve_bearer_token()
+    if tok:
+        headers["Authorization"] = f"Bearer {tok}"
+    if extra:
+        headers.update(extra)
+    return headers
+
+
 def convert_to_wsl_path(path: str) -> str:
     raw = path.replace("\\", "/")
     lower = raw.lower()
@@ -277,7 +305,7 @@ def init_cmd(args):
     req = urllib.request.Request(
         f"{GATEWAY_URL}/project/init",
         data=data_bytes,
-        headers={"Content-Type": "application/json", "X-Agent-Name": "locomo-cli"},
+        headers=_auth_headers({"Content-Type": "application/json"}),
     )
     try:
         with urllib.request.urlopen(req) as response:
@@ -393,7 +421,7 @@ def migrate_cmd(args):
     req = urllib.request.Request(
         f"{GATEWAY_URL}/project/init",
         data=data_bytes,
-        headers={"Content-Type": "application/json"}
+        headers=_auth_headers({"Content-Type": "application/json"})
     )
     try:
         with urllib.request.urlopen(req) as response:
@@ -439,7 +467,7 @@ def status_cmd(args):
     code = args.code or get_current_project_code()
     url = f"{GATEWAY_URL}/memory/cortex?project_code={code}"
     try:
-        with urllib.request.urlopen(url) as response:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=_auth_headers())) as response:
             res = json.loads(response.read().decode())
             print(f"=== Cortex Status [{code}] ===")
             print(json.dumps(res, indent=2))
@@ -465,7 +493,7 @@ def bootcheck_cmd(args):
 
     if gw_ok:
         try:
-            with urllib.request.urlopen(f"{GATEWAY_URL}/memory/cortex?project_code={code}", timeout=3) as resp:
+            with urllib.request.urlopen(urllib.request.Request(f"{GATEWAY_URL}/memory/cortex?project_code={code}", headers=_auth_headers()), timeout=3) as resp:
                 cortex_data = json.loads(resp.read().decode())
         except Exception as e:
             print(f"[!] Gateway reachable ({GATEWAY_URL}), tetapi gagal baca cortex: {e}")
@@ -519,7 +547,7 @@ def ask_cmd(args):
     req = urllib.request.Request(
         f"{GATEWAY_URL}/semantic/ask",
         data=data_bytes,
-        headers={"Content-Type": "application/json"}
+        headers=_auth_headers({"Content-Type": "application/json"})
     )
     print(f"[*] Menjalankan instruksi berkonteks untuk project '{code}'...")
     if args.model:
@@ -543,7 +571,7 @@ def ask_cmd(args):
 def models_cmd(args):
     url = f"{GATEWAY_URL}/models"
     try:
-        with urllib.request.urlopen(url) as response:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=_auth_headers())) as response:
             res = json.loads(response.read().decode())
             print("=== Locomo Agent OS Model Providers & Registry ===")
             print(json.dumps(res, indent=2))
@@ -556,7 +584,7 @@ def test_models_cmd(args):
     req = urllib.request.Request(
         f"{GATEWAY_URL}/models/test",
         data=b"{}",
-        headers={"Content-Type": "application/json"}
+        headers=_auth_headers({"Content-Type": "application/json"})
     )
     try:
         with urllib.request.urlopen(req, timeout=120) as response:
@@ -582,7 +610,7 @@ def log_cmd(args):
     req = urllib.request.Request(
         f"{GATEWAY_URL}{endpoint}",
         data=data_bytes,
-        headers={"Content-Type": "application/json"}
+        headers=_auth_headers({"Content-Type": "application/json"})
     )
     try:
         with urllib.request.urlopen(req) as response:
@@ -621,7 +649,7 @@ def ensure_cmd(args):
     req = urllib.request.Request(
         f"{GATEWAY_URL}/project/ensure",
         data=payload,
-        headers={"Content-Type": "application/json", "X-Agent-Name": "locomo-cli"},
+        headers=_auth_headers({"Content-Type": "application/json"}),
         method="POST",
     )
     try:
@@ -758,7 +786,7 @@ def scan_cmd(args):
     req = urllib.request.Request(
         f"{GATEWAY_URL}/context/{project_code}/graph",
         data=payload,
-        headers={"Content-Type": "application/json", "X-Agent-Name": "locomo-cli-scan"},
+        headers=_auth_headers({"Content-Type": "application/json", "X-Agent-Name": "locomo-cli-scan"}),
         method="POST",
     )
     try:

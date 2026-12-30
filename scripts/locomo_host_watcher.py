@@ -34,8 +34,36 @@ from symbol_index import build_symbol_index
 from utils.ignore_rules import is_ignored_dir, is_source_code_file
 
 
+def _resolve_bearer_token() -> str:
+    for var in ("LOCOMO_PRINCIPAL_TOKEN", "COGNITIVE_API_KEY", "LOCOMO_API_KEY"):
+        val = os.getenv(var, "").strip()
+        if val:
+            return val
+    # Fallback: read from host-local ~/.locomo.agent/drivers/.env (never logged or passed on argv)
+    env_file = os.path.expanduser(os.getenv("LOCOMO_ENV_FILE", "~/.locomo.agent/drivers/.env"))
+    if os.path.isfile(env_file):
+        try:
+            for line in open(env_file, "r", encoding="utf-8", errors="ignore"):
+                s = line.strip()
+                if s.startswith("COGNITIVE_API_KEY="):
+                    return s.split("=", 1)[1].strip().strip('"').strip("'")
+        except OSError:
+            pass
+    return ""
+
+
+def _auth_headers(extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+    headers = {"X-Agent-Name": "locomo-host-watcher"}
+    token = _resolve_bearer_token()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    if extra:
+        headers.update(extra)
+    return headers
+
+
 def _http_get_json(url: str, timeout: int = 10) -> dict:
-    req = urllib.request.Request(url, headers={"X-Agent-Name": "locomo-host-watcher"})
+    req = urllib.request.Request(url, headers=_auth_headers())
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
@@ -45,10 +73,7 @@ def _http_post_json(url: str, payload: dict, timeout: int = 30) -> dict:
     req = urllib.request.Request(
         url,
         data=data,
-        headers={
-            "Content-Type": "application/json",
-            "X-Agent-Name": "locomo-host-watcher",
-        },
+        headers=_auth_headers({"Content-Type": "application/json"}),
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
