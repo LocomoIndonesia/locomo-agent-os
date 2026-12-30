@@ -265,13 +265,26 @@ def sync_windows_mirror_bridge(
     *,
     wsl_distro: str = "Ubuntu",
     dry_run: bool = False,
+    archive_win_docs: bool = False,
 ) -> dict:
-    """Sync thin Windows Mirror Bridge (cli/ + mirror-bridge.json + README.md) and detect split-brain docs."""
+    """Sync thin Windows Mirror Bridge (cli/ + mirror-bridge.json + README.md) and detect/optionally archive split-brain docs."""
     split_brain_items: list[str] = []
+    archived_items: list[str] = []
+    archived_docs_to: str | None = None
     win_docs = win_mirror_home / "docs"
     if win_docs.exists():
         for entry in sorted(win_docs.iterdir()):
             split_brain_items.append(entry.name)
+
+    if archive_win_docs and split_brain_items and not dry_run:
+        ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        archive_dir = win_mirror_home / f"_archive_legacy_win_docs_{ts}"
+        archive_dir.mkdir(parents=True, exist_ok=True)
+        for entry in sorted(win_docs.iterdir()):
+            shutil.move(str(entry), str(archive_dir / entry.name))
+            archived_items.append(entry.name)
+        archived_docs_to = str(archive_dir)
+        split_brain_items = []
 
     win_cli_src = repo_root / "cli"
     win_cli_dst = win_mirror_home / "cli"
@@ -311,6 +324,7 @@ def sync_windows_mirror_bridge(
         f"- **Windows CLI:** `{win_home_str}\\cli\\locomo.cmd` atau `locomo.ps1`\n"
         "- Jangan menulis `cortex.json`, `changelog.md`, atau kredensial ke folder `docs/` Windows ini;\n"
         "  seluruh state proyek dikelola di WSL2 SSoT melalui Gateway API atau path UNC WSL2.\n"
+        "- Untuk memindahkan file lama di `docs/` secara non-destruktif: jalankan `setup_os.py --archive-win-docs`.\n"
     )
 
     if not dry_run:
@@ -328,6 +342,8 @@ def sync_windows_mirror_bridge(
         "windows_mirror_home": str(win_mirror_home),
         "cli_synced": list(win_cli_files),
         "split_brain_docs_detected": split_brain_items,
+        "archived_items": archived_items,
+        "archived_docs_to": archived_docs_to,
     }
 
 
@@ -1322,6 +1338,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--skip-ollama-pull", action="store_true", help="Skip pulling qwen3-embedding:0.6b")
     parser.add_argument("--skip-docker", action="store_true", help="Only sync files/cortex without Docker steps")
     parser.add_argument("--skip-windows-mirror", action="store_true", help="Skip syncing Windows Mirror Bridge when running from WSL2")
+    parser.add_argument("--archive-win-docs", action="store_true", help="Non-destructively archive legacy files under Windows mirror docs/ to eliminate split-brain")
     parser.add_argument("--force-standalone-windows", action="store_true", help="Install full standalone stack on Windows even when WSL2 is detected")
     return parser.parse_args(argv)
 
@@ -1450,7 +1467,10 @@ def main(argv: list[str] | None = None) -> int:
             locomo_home,
             wsl_distro=wsl_distro,
             dry_run=args.dry_run,
+            archive_win_docs=args.archive_win_docs,
         )
+        if mirror_plan["archived_docs_to"]:
+            log(f"Windows mirror docs/ diarsipkan ke: {mirror_plan['archived_docs_to']} ({mirror_plan['archived_items']})")
         if mirror_plan["split_brain_docs_detected"]:
             warn(
                 f"Terdeteksi file/folder nyasar di Windows mirror docs/ (potensi split-brain dengan WSL2 SSoT): "
@@ -1501,6 +1521,7 @@ def main(argv: list[str] | None = None) -> int:
                 win_mirror_path,
                 wsl_distro=host_info.get("wsl_distro") or "Ubuntu",
                 dry_run=True,
+                archive_win_docs=args.archive_win_docs,
             )
             if win_mirror_path
             else None
@@ -1550,8 +1571,11 @@ def main(argv: list[str] | None = None) -> int:
             win_mirror_path,
             wsl_distro=host_info.get("wsl_distro") or "Ubuntu",
             dry_run=False,
+            archive_win_docs=args.archive_win_docs,
         )
         log(f"Windows Mirror Bridge disinkronkan: {mirror_res['windows_mirror_home']}")
+        if mirror_res["archived_docs_to"]:
+            log(f"Windows mirror docs/ diarsipkan ke: {mirror_res['archived_docs_to']} ({mirror_res['archived_items']})")
         if mirror_res["split_brain_docs_detected"]:
             warn(
                 f"Split-brain terdeteksi di Windows mirror docs/ (tidak dihapus otomatis): "

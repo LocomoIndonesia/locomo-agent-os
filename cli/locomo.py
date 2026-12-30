@@ -169,7 +169,10 @@ Setiap kali sesi obrolan baru dimulai di dalam workspace ini, Agen AI apa pun (A
 ## 2. Smart Environment Awareness (WSL2 SSoT + Windows Mirror)
 - **WSL/Linux Root:** `{wsl_path}`
 - **Windows Root:** `{windows_path}`
-*Instruksi:* Gunakan path yang sesuai runtime Anda. Jika WSL2 dan Windows sama-sama tersedia, WSL2 `~/.locomo.agent` adalah **Single Source of Truth (SSoT)**.
+*Instruksi:*
+- Seluruh state proyek (`cortex.json`, `changelog.md`, `error-traces.log`, vector) **WAJIB** dibaca/ditulis melalui Gateway API (`{GATEWAY_URL}`) atau MCP.
+- Jika WSL2 dan Windows sama-sama tersedia, WSL2 `~/.locomo.agent` adalah **Single Source of Truth (SSoT)**.
+- **DILARANG** menulis `cortex.json`, `changelog.md`, atau kredensial ke `C:\\Users\\<user>\\.locomo.agent\\docs\\`. Jika tool Windows butuh akses file langsung, wajib gunakan UNC path WSL2 dari `mirror-bridge.json` (`\\\\wsl.localhost\\<distro>\\home\\<user>\\.locomo.agent\\docs`).
 
 ## 3. Zero-Amnesia Reporting (Mandatory `X-Agent-Name`)
 Setiap selesai task atau menemukan error krusial, laporkan ke Gateway dengan header **`X-Agent-Name: <nama_agen>`**:
@@ -476,6 +479,26 @@ def status_cmd(args):
         print(f"[-] Gagal mengambil status cortex: {e}")
 
 
+def _resolve_ssot_docs_root(code: str) -> tuple[str, list]:
+    """Resolve SSoT docs dir (preferring WSL2 UNC path from mirror-bridge.json on Windows) and detect split-brain items."""
+    local_base = os.path.expanduser("~/.locomo.agent")
+    local_docs_root = os.path.join(local_base, "docs")
+    bridge_path = os.path.join(local_base, "mirror-bridge.json")
+    split_brain: list = []
+    if os.name == "nt" and os.path.isfile(bridge_path):
+        try:
+            with open(bridge_path, "r", encoding="utf-8", errors="ignore") as f:
+                meta = json.load(f)
+            if os.path.isdir(local_docs_root):
+                split_brain = sorted(os.listdir(local_docs_root))
+            unc_docs = (meta.get("memory_access") or {}).get("direct_fs_docs")
+            if unc_docs:
+                return os.path.join(unc_docs, code), split_brain
+        except Exception:
+            pass
+    return os.path.join(local_docs_root, code), split_brain
+
+
 def bootcheck_cmd(args):
     code = args.code or get_current_project_code()
     print(f"=== Locomo Bootcheck [{code}] ===")
@@ -500,7 +523,9 @@ def bootcheck_cmd(args):
             print(f"[!] Gateway reachable ({GATEWAY_URL}), tetapi gagal baca cortex: {e}")
     print(f"[{'✓' if gw_ok else '!'}] Gateway ({GATEWAY_URL}): {'ONLINE' if gw_ok else 'OFFLINE (Driverless Mode)'}")
 
-    home_docs = os.path.expanduser(f"~/.locomo.agent/docs/{code}")
+    home_docs, split_brain = _resolve_ssot_docs_root(code)
+    if split_brain:
+        print(f"[!] Peringatan Split-Brain: ditemukan {len(split_brain)} item di Windows mirror docs/ ({', '.join(split_brain[:5])}). Pindahkan/arsipkan via setup_os.py --archive-win-docs.")
     sandbox_docs = os.path.abspath(os.path.join(".docs", ".locomo"))
     mem_dir = home_docs if os.path.isdir(home_docs) else (sandbox_docs if os.path.isdir(sandbox_docs) else None)
     local_ok = False
