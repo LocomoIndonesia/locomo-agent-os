@@ -1336,6 +1336,75 @@ def _resolve_wsl_home_from_windows(wsl_distro: str) -> Path:
     return Path("/home") / Path.home().name / ".locomo.agent"
 
 
+def install_host_watcher_service(
+    repo_root: Path,
+    locomo_home: Path,
+    *,
+    gateway_url: str = "http://127.0.0.1:8000",
+    interval_seconds: int = 30,
+    active_days: int = 7,
+    dry_run: bool = False,
+) -> dict:
+    """Install/enable persistent systemd --user daemon for locomo_host_watcher.py.
+
+    Zero plaintext secrets in the unit file or argv; the watcher reads
+    COGNITIVE_API_KEY / LOCOMO_PRINCIPAL_TOKEN from env or ~/.locomo.agent/drivers/.env (0600).
+    Gracefully skips on non-Linux or environments without systemd --user.
+    """
+    watcher_src = repo_root / "scripts" / "locomo_host_watcher.py"
+    watcher_dst = locomo_home / "scripts" / "locomo_host_watcher.py"
+    unit_dir = Path.home() / ".config" / "systemd" / "user"
+    unit_path = unit_dir / "locomo-host-watcher.service"
+
+    if not sys.platform.startswith("linux"):
+        return {"status": "skipped", "reason": "non_linux_platform", "unit_path": str(unit_path)}
+
+    if not watcher_src.exists() and not watcher_dst.exists():
+        return {"status": "skipped", "reason": "watcher_script_missing", "unit_path": str(unit_path)}
+
+    target_script = watcher_src if watcher_src.exists() else watcher_dst
+    py_bin = sys.executable or "/usr/bin/python3"
+    log_path = locomo_home / "host_watcher.log"
+
+    unit_content = (
+        "[Unit]\n"
+        "Description=Locomo Agent OS Host-Side Hybrid Graphify Watcher\n"
+        "After=network-online.target\n\n"
+        "[Service]\n"
+        "Type=simple\n"
+        f"Environment=LOCOMO_ENV_FILE={locomo_home / 'drivers' / '.env'}\n"
+        f"ExecStart={py_bin} -B {target_script} --gateway {gateway_url} --interval {interval_seconds} --active-days {active_days}\n"
+        "Restart=always\n"
+        "RestartSec=5\n"
+        f"StandardOutput=append:{log_path}\n"
+        f"StandardError=append:{log_path}\n\n"
+        "[Install]\n"
+        "WantedBy=default.target\n"
+    )
+
+    if dry_run:
+        return {"status": "dry_run", "unit_path": str(unit_path), "script": str(target_script)}
+
+    try:
+        # Check systemd --user availability before touching unit files
+        probe = subprocess.run(
+            ["systemctl", "--user", "show-environment"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        if probe.returncode != 0:
+            return {"status": "skipped", "reason": "systemd_user_unavailable", "unit_path": str(unit_path)}
+    except Exception as exc:
+        return {"status": "skipped", "reason": f"systemd_probe_error:{exc}", "unit_path": str(unit_path)}
+
+    unit_dir.mkdir(parents=True, exist_ok=True)
+    unit_path.write_text(unit_content, encoding="utf-8")
+    subprocess.run(["systemctl", "--user", "daemon-reload"], check=True, timeout=15)
+    subprocess.run(["systemctl", "--user", "enable", "--now", "locomo-host-watcher.service"], check=True, timeout=15)
+    return {"status": "enabled", "unit_path": str(unit_path), "script": str(target_script)}
+
+
 def write_mcp_client_snippet(locomo_home: Path, *, dry_run: bool = False) -> Path:
     """Write a reusable Streamable HTTP MCP client config snippet for any AI harness."""
     snippet_path = locomo_home / "mcp-client-snippet.json"
@@ -1492,6 +1561,8 @@ def main(argv: list[str] | None = None) -> int:
     register_cli_path(locomo_home, env_info["os_family"], dry_run=False)
     mcp_snippet = write_mcp_client_snippet(locomo_home, dry_run=False)
     log(f"MCP client snippet ditulis: {mcp_snippet}")
+    watcher_res = install_host_watcher_service(repo_root, locomo_home, dry_run=False)
+    log(f"Host Graphify Watcher service: {watcher_res['status']} ({watcher_res.get('unit_path')})")
     write_version_marker(repo_root, locomo_home, mode)
     log(f"{mode} Locomo Agent OS v{GATEWAY_VERSION} SELESAI. Copied={sync_res['files_copied']} files.")
     return 0

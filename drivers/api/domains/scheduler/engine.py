@@ -185,11 +185,22 @@ def _handler_backfill_embedding_v2(payload: dict[str, Any], project_code: Option
     return f"backfill status={res['status']} processed={res['processed_rows']}/{res['target_rows']}"
 
 
+def _handler_audit_checkpoint(payload: dict[str, Any], project_code: Optional[str]) -> str:
+    from core.audit_chain import write_audit_checkpoint
+
+    limit = max(100, min(int(payload.get("limit", 1000)), 10000))
+    rec = write_audit_checkpoint(limit=limit)
+    if not rec.get("valid"):
+        raise RuntimeError(f"audit chain invalid at seq_id={rec.get('broken_seq_id')}: {rec.get('reason')}")
+    return f"checkpoint ok mode={rec['mode']} checked={rec['checked']} file={rec['checkpoint_file']}"
+
+
 INTERNAL_HANDLERS: dict[str, Callable[[dict[str, Any], Optional[str]], str]] = {
     "internal:probe_registry_health": _handler_probe_registry_health,
     "internal:check_registry_drift": _handler_check_registry_drift,
     "internal:compact_events": _handler_compact_events,
     "internal:backfill_embedding_v2": _handler_backfill_embedding_v2,
+    "internal:audit_checkpoint": _handler_audit_checkpoint,
     "internal:noop": _handler_noop,
 }
 
@@ -743,6 +754,17 @@ def seed_default_os_jobs() -> None:
             "payload_json": {"batch_size": 16, "max_rows": 64, "sleep_ms": 100},
             "max_retries": 2,
             "is_enabled": False,
+        },
+        {
+            "job_key": "os.audit.checkpoint",
+            "trigger_type": "cron",
+            "cron_expr": "0 * * * *",
+            "jitter_seconds": 20,
+            "target_type": "internal_handler",
+            "target_ref": "internal:audit_checkpoint",
+            "payload_json": {"limit": 1000},
+            "max_retries": 3,
+            "is_enabled": True,
         },
     ]
     for d in defaults:
