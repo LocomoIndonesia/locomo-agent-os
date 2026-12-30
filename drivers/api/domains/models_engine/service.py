@@ -16,88 +16,20 @@ import time
 from typing import Dict, Any, Optional, List, Tuple
 import requests
 from core.config import settings
+from core.secrets import get_env_secret
 
 DEFAULT_OLLAMA_URL = settings.OLLAMA_URL
 
-def parse_key_file(possible_paths: List[str]) -> Dict[str, str]:
-    """Membaca key file (seperti api-model-ai.key.txt) dari berbagai kemungkinan lokasi."""
-    keys = {
-        "gemini_api_key": os.getenv("GEMINI_API_KEY", ""),
-        "openrouter_api_key": os.getenv("OPENROUTER_API_KEY", ""),
-        "nvidia_api_key": os.getenv("NVIDIA_API_KEY", ""),
-        "nvidia_base_url": os.getenv("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1"),
-        "opencode_api_key": os.getenv("OPENCODE_API_KEY", "")
-    }
-
-    for path in possible_paths:
-        if os.path.exists(path):
-            try:
-                with open(path, "r", encoding="utf-8", errors="ignore") as f:
-                    content = f.read()
-
-                # 1. Parse Gemini / aistudio.google.com
-                gemini_match = re.search(r"aistudio\.google\.com\s*\n\s*apikey\s*:\s*([A-Za-z0-9_\-\.]+)", content, re.IGNORECASE)
-                if gemini_match and not keys["gemini_api_key"]:
-                    keys["gemini_api_key"] = gemini_match.group(1).strip()
-
-                # 2. Parse OpenRouter
-                openrouter_match = re.search(r"openrouter\.ai\s*\n\s*apikey\s*:\s*([A-Za-z0-9_\-\.]+)", content, re.IGNORECASE)
-                if openrouter_match and not keys["openrouter_api_key"]:
-                    keys["openrouter_api_key"] = openrouter_match.group(1).strip()
-
-                # 3. Parse NVIDIA
-                nvidia_key_match = re.search(r"nvidia[\s\S]*?apikey\s*=\s*([A-Za-z0-9_\-\.]+)", content, re.IGNORECASE)
-                if nvidia_key_match and not keys["nvidia_api_key"]:
-                    keys["nvidia_api_key"] = nvidia_key_match.group(1).strip()
-
-                nvidia_url_match = re.search(r"nvidia[\s\S]*?base_url\s*=\s*[\"'](.*?)[\"']", content, re.IGNORECASE)
-                if nvidia_url_match:
-                    keys["nvidia_base_url"] = nvidia_url_match.group(1).strip()
-
-                
-                # 4. Parse Opencode
-                opencode_match = re.search(r"opencode\.ai\s*\n\s*apikey\s*:\s*([A-Za-z0-9_\-\.]+)", content, re.IGNORECASE)
-                if opencode_match and not keys["opencode_api_key"]:
-                    keys["opencode_api_key"] = opencode_match.group(1).strip()
-                break
-            except Exception as e:
-                print(f"[!] Warning reading key file {path}: {e}")
-
-    return keys
-
 
 def get_api_keys() -> Dict[str, str]:
-    home = os.path.expanduser("~")
-    env_key_file = os.getenv("LOCOMO_API_KEY_FILE")
-    candidate_paths = [
-        p for p in [
-            env_key_file,
-            os.path.join(settings.LOCOMO_HOME, "api-model-ai.key.txt"),
-            "/app/api-model-ai.key.txt",
-            os.path.join(settings.LOCOMO_HOME, "..", "api-model-ai.key.txt"),
-            "/workspace/api-model-ai.key.txt",
-            os.path.join(os.getcwd(), "api-model-ai.key.txt"),
-            os.path.join(home, ".locomo.agent", "api-model-ai.key.txt"),
-            os.path.join(home, "locomo-factory", "api-model-ai.key.txt"),
-        ] if p
-    ]
-    return parse_key_file(candidate_paths)
-
-
-def resolve_fast_voice_model() -> Tuple[str, str]:
-    """Memilih model tercepat & teringan untuk inferensi suara (OpenRouter GPT-4o-mini / Gemini Flash-Lite / Ollama)."""
-    keys = get_api_keys()
-    if keys.get("openrouter_api_key"):
-        return "openrouter", "openai/gpt-4o-mini"
-    elif keys.get("gemini_api_key"):
-        return "gemini", "gemini-flash-lite-latest"
-    elif keys.get("nvidia_api_key"):
-        return "nvidia", "deepseek-ai/deepseek-v4-flash-0731"
-    elif keys.get("opencode_api_key"):
-        return "opencode", "muse-spark-1.3-contributor-free"
-    else:
-        return "ollama", settings.DEFAULT_OLLAMA_LLM_MODEL
-
+    """Read AI provider API keys strictly from environment variables (AD-017; legacy keyfile removed)."""
+    return {
+        "gemini_api_key": get_env_secret("GEMINI_API_KEY"),
+        "openrouter_api_key": get_env_secret("OPENROUTER_API_KEY"),
+        "nvidia_api_key": get_env_secret("NVIDIA_API_KEY"),
+        "nvidia_base_url": get_env_secret("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1"),
+        "opencode_api_key": get_env_secret("OPENCODE_API_KEY"),
+    }
 
 
 def get_available_providers() -> Dict[str, Any]:

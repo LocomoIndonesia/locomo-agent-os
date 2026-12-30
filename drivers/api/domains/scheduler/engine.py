@@ -450,7 +450,9 @@ def _execute_target(job: dict[str, Any], override_payload: Optional[dict[str, An
         from domains.agents.models import TaskCreatePayload
         from domains.agents.router import api_create_task
 
-        proj = job.get("project_code") or payload.get("project_code") or "locomo-factory"
+        proj = job.get("project_code") or payload.get("project_code")
+        if not proj:
+            raise ValueError(f"Scheduled agent_task '{job.get('job_key')}' requires an explicit project_code.")
         task_res = api_create_task(
             TaskCreatePayload(
                 project_code=proj,

@@ -459,7 +459,7 @@ class MigrationOrchestrator:
             data = {"project_code": context.project_code}
         
         data["gateway_url"] = settings.GATEWAY_URL
-        data["ws_url"] = "ws://localhost:8000/voice/stream"
+        data["ws_url"] = f"{settings.GATEWAY_WS_URL}/events/ws/{context.project_code}"
         data["last_updated"] = datetime.now().isoformat()
         
         with open(locomo_path, "w", encoding="utf-8") as f:
