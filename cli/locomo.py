@@ -192,7 +192,8 @@ def inject_agent_bootstrap_files(target_path: str, block: str, only_existing: bo
         if only_existing and not os.path.exists(fpath):
             continue
         if os.path.exists(fpath):
-            existing = open(fpath, "r", encoding="utf-8", errors="ignore").read()
+            with open(fpath, "r", encoding="utf-8", errors="ignore") as f:
+                existing = f.read()
             match = BOOTSTRAP_BLOCK_RE.search(existing)
             if match:
                 pre = existing[: match.start()].rstrip()

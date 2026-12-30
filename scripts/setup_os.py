@@ -724,7 +724,7 @@ def prepare_env_file(
         "OLLAMA_URL": existing.get("OLLAMA_URL") or "http://ollama-local:11434",
         "GEMINI_API_KEY": existing.get("GEMINI_API_KEY", ""),
         "GEMINI_MODEL": existing.get("GEMINI_MODEL") or "gemini-1.5-flash",
-        "COGNITIVE_API_KEY": existing.get("COGNITIVE_API_KEY", ""),
+        "COGNITIVE_API_KEY": existing.get("COGNITIVE_API_KEY") or f"lcm_live_{secrets.token_urlsafe(32)}",
         "EMBEDDING_MODEL": "qwen3-embedding:0.6b",
         "EMBEDDING_DIM": "1024",
         "EMBEDDING_COLUMN": "embedding_v2",
@@ -1343,7 +1343,7 @@ def write_mcp_client_snippet(locomo_home: Path, *, dry_run: bool = False) -> Pat
         "mcpServers": {
             "locomo": {
                 "type": "http",
-                "url": "http://127.0.0.1:8000/mcp",
+                "url": "http://127.0.0.1:8000/mcp?profile=core",
             }
         }
     }

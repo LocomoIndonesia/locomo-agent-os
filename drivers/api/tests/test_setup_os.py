@@ -171,7 +171,7 @@ class SetupOSTestCase(unittest.TestCase):
             root = Path(tmp)
             snippet_path = setup_os.write_mcp_client_snippet(root, dry_run=False)
             snippet = json.loads(snippet_path.read_text(encoding="utf-8"))
-            self.assertEqual(snippet["mcpServers"]["locomo"]["url"], "http://127.0.0.1:8000/mcp")
+            self.assertEqual(snippet["mcpServers"]["locomo"]["url"], "http://127.0.0.1:8000/mcp?profile=core")
 
             # Existing custom rule must be preserved across repeated bootstrap injections
             claude_md = root / "CLAUDE.md"
@@ -180,10 +180,10 @@ class SetupOSTestCase(unittest.TestCase):
             written_1 = locomo_cli.inject_agent_bootstrap_files(str(root), block)
             written_2 = locomo_cli.inject_agent_bootstrap_files(str(root), block)
             self.assertEqual(written_1, ["AGENTS.md", "CLAUDE.md", "GEMINI.md", ".cursorrules"])
-            self.assertEqual(written_2, ["AGENTS.md", "CLAUDE.md", "GEMINI.md", ".cursorrules"])
+            self.assertEqual(written_2, [])
             content = claude_md.read_text(encoding="utf-8")
             self.assertIn("# My Custom Team Rule", content)
-            self.assertEqual(content.count(locomo_cli.BOOTSTRAP_START), 1)
+            self.assertEqual(content.count(locomo_cli.BOOTSTRAP_START_PREFIX), 1)
             self.assertEqual(content.count(locomo_cli.BOOTSTRAP_END), 1)
 
     def test_gateway_build_hash_skips_unchanged_rebuild(self):
