@@ -97,6 +97,62 @@ class TestStage3PolicyKernelUnit(unittest.TestCase):
             self.assertFalse(d.enforced_block)
             self.assertIsNotNone(d.warning)
 
+    def test_heartbeat_resolves_project_code_and_complete_closes_conn_and_rejects_permit(self):
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock, patch
+        from domains.agents import router as agents_router
+
+        # 1. heartbeat looks up task's project_code before policy check
+        conn = MagicMock()
+        cur = MagicMock()
+        conn.cursor.return_value = cur
+        cur.fetchone.side_effect = [("proj-alpha",), ("t-1", "now", 2)]
+        with (
+            patch.object(agents_router, "get_db_connection", return_value=conn),
+            patch.object(agents_router, "renew_locks_for_task", return_value=0),
+            patch.object(agents_router, "_policy_check") as mock_pol,
+        ):
+            res = agents_router.api_report_heartbeat(
+                agents_router.TaskHeartbeatPayload(task_id="t-1", fencing_token=2)
+            )
+            self.assertEqual(res["status"], "success")
+            self.assertEqual(mock_pol.call_args.args[3], "proj-alpha")
+
+        # 2. complete closes conn/cur when policy check raises 403
+        conn2 = MagicMock()
+        cur2 = MagicMock()
+        conn2.cursor.return_value = cur2
+        cur2.fetchone.return_value = ("t-1", "proj-alpha", "lbl", "IN_PROGRESS", 2, None, "pytest", "w1")
+        with (
+            patch.object(agents_router, "get_db_connection", return_value=conn2),
+            patch.object(agents_router, "_policy_check", side_effect=HTTPException(status_code=403, detail="denied")),
+        ):
+            with self.assertRaises(HTTPException) as ctx:
+                agents_router.api_complete_task(
+                    agents_router.TaskCompletePayload(task_id="t-1", fencing_token=2)
+                )
+            self.assertEqual(ctx.exception.status_code, 403)
+            self.assertTrue(cur2.close.called)
+            self.assertTrue(conn2.close.called)
+
+        # 3. complete rejects permit when verifier gate fails (422)
+        conn3 = MagicMock()
+        cur3 = MagicMock()
+        conn3.cursor.return_value = cur3
+        cur3.fetchone.return_value = ("t-1", "proj-alpha", "lbl", "IN_PROGRESS", 2, None, "pytest", "w1")
+        with (
+            patch.object(agents_router, "get_db_connection", return_value=conn3),
+            patch.object(agents_router, "_policy_check", return_value=SimpleNamespace(permit_id="prm-123")),
+            patch.object(agents_router, "finalize_permit") as mock_fin,
+        ):
+            with self.assertRaises(HTTPException) as ctx3:
+                agents_router.api_complete_task(
+                    agents_router.TaskCompletePayload(task_id="t-1", fencing_token=2, verifier_exit_code=1)
+                )
+            self.assertEqual(ctx3.exception.status_code, 422)
+            mock_fin.assert_called_once()
+            self.assertEqual(mock_fin.call_args.args[:2], ("prm-123", "rejected"))
+
 
 class TestStage3PolicyKernelPostgres(unittest.TestCase):
     def test_permit_issue_and_commit_and_expired_suspended_principal(self):

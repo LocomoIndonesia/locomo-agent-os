@@ -345,18 +345,34 @@ def api_claim_task(data: TaskClaimPayload):
 
 @router.post("/tasks/heartbeat")
 def api_report_heartbeat(data: TaskHeartbeatPayload, request: Request = None):
-    _policy_check(request, "tasks.heartbeat", "tasks.claim", None)
     conn = get_db_connection()
     cur = conn.cursor()
-    cur.execute("""
-        UPDATE task_registry
-        SET last_heartbeat = NOW()
-        WHERE task_id = %s AND status = 'IN_PROGRESS' AND fencing_token = %s
-        RETURNING task_id, last_heartbeat, fencing_token;
-    """, (data.task_id, data.fencing_token))
-    row = cur.fetchone()
-    conn.commit()
-    cur.close()
+    try:
+        # Resolve task's actual project_code first so scoped principals are evaluated accurately
+        cur.execute("SELECT project_code FROM task_registry WHERE task_id = %s;", (data.task_id,))
+        task_meta = cur.fetchone()
+        if not task_meta:
+            conn.commit()
+            raise HTTPException(status_code=404, detail="Task tidak ditemukan.")
+
+        _policy_check(request, "tasks.heartbeat", "tasks.claim", task_meta[0])
+
+        cur.execute("""
+            UPDATE task_registry
+            SET last_heartbeat = NOW()
+            WHERE task_id = %s AND status = 'IN_PROGRESS' AND fencing_token = %s
+            RETURNING task_id, last_heartbeat, fencing_token;
+        """, (data.task_id, data.fencing_token))
+        row = cur.fetchone()
+        conn.commit()
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
+    finally:
+        cur.close()
 
     if not row:
         conn.close()
@@ -366,8 +382,10 @@ def api_report_heartbeat(data: TaskHeartbeatPayload, request: Request = None):
         )
 
     # Perbarui masa sewa file locks yang dipegang task ini
-    renewed_locks = renew_locks_for_task(conn, data.task_id)
-    conn.close()
+    try:
+        renewed_locks = renew_locks_for_task(conn, data.task_id)
+    finally:
+        conn.close()
     return {"status": "success", "task_id": str(row[0]), "fencing_token": int(row[2]), "last_heartbeat": str(row[1]), "renewed_locks": renewed_locks}
 
 
@@ -471,8 +489,17 @@ def api_complete_task(data: TaskCompletePayload, request: Request = None):
             detail=f"Worker mismatch: task sedang dipegang oleh '{active_worker}', bukan '{data.worker_id}'."
         )
 
-    # 1c. Policy Kernel v1 Pre-Execution Gate (bound to task's actual project_code)
-    _decision = _policy_check(request, "tasks.complete", "tasks.complete", p_code)
+    # 1c. Policy Kernel v1 Pre-Execution Gate (bound to task's actual project_code, leak-safe)
+    try:
+        _decision = _policy_check(request, "tasks.complete", "tasks.complete", p_code)
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        cur.close()
+        conn.close()
+        raise
 
     target_status = (data.status or "COMPLETED").upper()
 
@@ -488,6 +515,16 @@ def api_complete_task(data: TaskCompletePayload, request: Request = None):
             conn.commit()
             cur.close()
             conn.close()
+            if _decision.permit_id:
+                finalize_permit(
+                    _decision.permit_id,
+                    "rejected",
+                    evidence={
+                        "task_id": str(data.task_id),
+                        "verifier_exit_code": data.verifier_exit_code,
+                        "reason": "verifier_gate_failed",
+                    },
+                )
             raise HTTPException(
                 status_code=422,
                 detail=f"Verifier Gate gagal: status COMPLETED ditolak (verifier_exit_code={data.verifier_exit_code}, wajib 0)."

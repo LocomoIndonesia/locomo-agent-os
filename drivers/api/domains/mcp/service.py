@@ -89,12 +89,13 @@ def install_mcp(app, api):
         "registry_invoke_tool": ("api_invoke_tool", "ToolInvokePayload"),
     }
     read_only = {"get_cortex_state", "query_memory", "get_memory_status", "list_worker_agents", "lookup_symbol", "list_active_tasks", "list_projects", "registry_list_services", "registry_discover_tools"}
+    non_destructive = read_only | {"ensure_project_context"}
 
     @server.list_tools()
     async def list_tools():
         core_tools = [types.Tool(**tool, annotations=types.ToolAnnotations(
             readOnlyHint=tool["name"] in read_only,
-            destructiveHint=tool["name"] not in read_only,
+            destructiveHint=tool["name"] not in non_destructive,
             openWorldHint=tool["name"] in {"semantic_ask", "query_memory", "store_memory", "delegate_to_worker_agent", "create_orchestration_task", "registry_invoke_tool"},
         )) for tool in manifest["tools"]]
         # Dynamically attach ACTIVE services configured with expose_mode='eager' (AD-018)

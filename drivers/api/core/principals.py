@@ -53,22 +53,26 @@ def create_principal(
     trust_level: int = 2,
     metadata: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            INSERT INTO principals (principal_code, principal_type, trust_level, metadata)
-            VALUES (%s, %s, %s, %s::jsonb)
-            ON CONFLICT (principal_code) DO UPDATE SET
-                principal_type = EXCLUDED.principal_type,
-                trust_level = EXCLUDED.trust_level,
-                metadata = principals.metadata || EXCLUDED.metadata,
-                updated_at = NOW()
-            RETURNING principal_id, principal_code, principal_type, trust_level, status, created_at;
-            """,
-            (principal_code.strip(), principal_type, trust_level, json.dumps(metadata or {})),
-        )
-        row = cur.fetchone()
-    conn.commit()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO principals (principal_code, principal_type, trust_level, metadata)
+                VALUES (%s, %s, %s, %s::jsonb)
+                ON CONFLICT (principal_code) DO UPDATE SET
+                    principal_type = EXCLUDED.principal_type,
+                    trust_level = EXCLUDED.trust_level,
+                    metadata = principals.metadata || EXCLUDED.metadata,
+                    updated_at = NOW()
+                RETURNING principal_id, principal_code, principal_type, trust_level, status, created_at;
+                """,
+                (principal_code.strip(), principal_type, trust_level, json.dumps(metadata or {})),
+            )
+            row = cur.fetchone()
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     return {
         "principal_id": str(row[0]),
         "principal_code": row[1],
@@ -93,24 +97,28 @@ def issue_credential(
         if expires_in_days and expires_in_days > 0
         else None
     )
-    with conn.cursor() as cur:
-        cur.execute(
-            "SELECT principal_id FROM principals WHERE principal_code = %s AND status = 'active';",
-            (principal_code.strip(),),
-        )
-        p_row = cur.fetchone()
-        if not p_row:
-            raise ValueError(f"Active principal '{principal_code}' not found.")
-        cur.execute(
-            """
-            INSERT INTO credentials (principal_id, key_prefix, key_hash, label, expires_at)
-            VALUES (%s, %s, %s, %s, %s)
-            RETURNING credential_id, key_prefix, label, expires_at, created_at;
-            """,
-            (p_row[0], key_prefix, key_hash, label, expires_at),
-        )
-        c_row = cur.fetchone()
-    conn.commit()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT principal_id FROM principals WHERE principal_code = %s AND status = 'active';",
+                (principal_code.strip(),),
+            )
+            p_row = cur.fetchone()
+            if not p_row:
+                raise ValueError(f"Active principal '{principal_code}' not found.")
+            cur.execute(
+                """
+                INSERT INTO credentials (principal_id, key_prefix, key_hash, label, expires_at)
+                VALUES (%s, %s, %s, %s, %s)
+                RETURNING credential_id, key_prefix, label, expires_at, created_at;
+                """,
+                (p_row[0], key_prefix, key_hash, label, expires_at),
+            )
+            c_row = cur.fetchone()
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     return {
         "credential_id": str(c_row[0]),
         "principal_code": principal_code.strip(),
@@ -124,18 +132,22 @@ def issue_credential(
 
 def revoke_credential(conn, key_prefix_or_id: str) -> int:
     val = key_prefix_or_id.strip()
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            UPDATE credentials
-            SET revoked_at = NOW()
-            WHERE revoked_at IS NULL
-              AND (credential_id::text = %s OR key_prefix = %s);
-            """,
-            (val, val),
-        )
-        count = cur.rowcount
-    conn.commit()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE credentials
+                SET revoked_at = NOW()
+                WHERE revoked_at IS NULL
+                  AND (credential_id::text = %s OR key_prefix = %s);
+                """,
+                (val, val),
+            )
+            count = cur.rowcount
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     return count
 
 
@@ -152,25 +164,29 @@ def grant_project_membership(
         if expires_in_days and expires_in_days > 0
         else None
     )
-    with conn.cursor() as cur:
-        cur.execute("SELECT principal_id FROM principals WHERE principal_code = %s;", (principal_code.strip(),))
-        p_row = cur.fetchone()
-        if not p_row:
-            raise ValueError(f"Principal '{principal_code}' not found.")
-        cur.execute(
-            """
-            INSERT INTO project_memberships (principal_id, project_code, role, granted_by, expires_at)
-            VALUES (%s, %s, %s, %s, %s)
-            ON CONFLICT (principal_id, project_code) DO UPDATE SET
-                role = EXCLUDED.role,
-                granted_by = EXCLUDED.granted_by,
-                expires_at = EXCLUDED.expires_at
-            RETURNING membership_id, project_code, role, expires_at;
-            """,
-            (p_row[0], project_code.strip(), role.strip(), granted_by, expires_at),
-        )
-        row = cur.fetchone()
-    conn.commit()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT principal_id FROM principals WHERE principal_code = %s;", (principal_code.strip(),))
+            p_row = cur.fetchone()
+            if not p_row:
+                raise ValueError(f"Principal '{principal_code}' not found.")
+            cur.execute(
+                """
+                INSERT INTO project_memberships (principal_id, project_code, role, granted_by, expires_at)
+                VALUES (%s, %s, %s, %s, %s)
+                ON CONFLICT (principal_id, project_code) DO UPDATE SET
+                    role = EXCLUDED.role,
+                    granted_by = EXCLUDED.granted_by,
+                    expires_at = EXCLUDED.expires_at
+                RETURNING membership_id, project_code, role, expires_at;
+                """,
+                (p_row[0], project_code.strip(), role.strip(), granted_by, expires_at),
+            )
+            row = cur.fetchone()
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     return {
         "membership_id": str(row[0]),
         "principal_code": principal_code.strip(),
@@ -192,32 +208,36 @@ def bind_policy(
     eff = effect.strip().upper()
     if eff not in ("ALLOW", "DENY", "REQUIRE_HITL"):
         raise ValueError(f"Invalid effect: {effect}")
-    with conn.cursor() as cur:
-        cur.execute("SELECT principal_id FROM principals WHERE principal_code = %s;", (principal_code.strip(),))
-        p_row = cur.fetchone()
-        if not p_row:
-            raise ValueError(f"Principal '{principal_code}' not found.")
-        cur.execute(
-            """
-            INSERT INTO policy_bindings (principal_id, project_code, capability_code, effect, constraints, granted_by)
-            VALUES (%s, %s, %s, %s, %s::jsonb, %s)
-            ON CONFLICT (principal_id, project_code, capability_code) DO UPDATE SET
-                effect = EXCLUDED.effect,
-                constraints = EXCLUDED.constraints,
-                granted_by = EXCLUDED.granted_by
-            RETURNING binding_id, project_code, capability_code, effect;
-            """,
-            (
-                p_row[0],
-                project_code.strip(),
-                capability_code.strip(),
-                eff,
-                json.dumps(constraints or {}),
-                granted_by,
-            ),
-        )
-        row = cur.fetchone()
-    conn.commit()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT principal_id FROM principals WHERE principal_code = %s;", (principal_code.strip(),))
+            p_row = cur.fetchone()
+            if not p_row:
+                raise ValueError(f"Principal '{principal_code}' not found.")
+            cur.execute(
+                """
+                INSERT INTO policy_bindings (principal_id, project_code, capability_code, effect, constraints, granted_by)
+                VALUES (%s, %s, %s, %s, %s::jsonb, %s)
+                ON CONFLICT (principal_id, project_code, capability_code) DO UPDATE SET
+                    effect = EXCLUDED.effect,
+                    constraints = EXCLUDED.constraints,
+                    granted_by = EXCLUDED.granted_by
+                RETURNING binding_id, project_code, capability_code, effect;
+                """,
+                (
+                    p_row[0],
+                    project_code.strip(),
+                    capability_code.strip(),
+                    eff,
+                    json.dumps(constraints or {}),
+                    granted_by,
+                ),
+            )
+            row = cur.fetchone()
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
     return {
         "binding_id": str(row[0]),
         "principal_code": principal_code.strip(),

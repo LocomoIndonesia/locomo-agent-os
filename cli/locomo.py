@@ -6,6 +6,8 @@ locomo.py — Locomo Agent OS v11 Unified CLI Orchestrator
 Perintah:
   - locomo init <path> [--name NAME] [--code CODE]
   - locomo status [--code CODE]
+  - locomo bootcheck [--code CODE]
+  - locomo ensure [path] [--code CODE] [--name NAME]
   - locomo ask "<prompt>" [--code CODE] [--model MODEL] [--provider PROVIDER]
   - locomo models
   - locomo test-models
@@ -445,6 +447,64 @@ def status_cmd(args):
         print(f"[-] Gagal mengambil status cortex: {e}")
 
 
+def bootcheck_cmd(args):
+    code = args.code or get_current_project_code()
+    print(f"=== Locomo Bootcheck [{code}] ===")
+
+    has_pointer = os.path.exists(".locomo")
+    print(f"[{'✓' if has_pointer else '!'}] .locomo pointer: {'FOUND' if has_pointer else 'MISSING (using cwd/arg)'}")
+
+    gw_ok = False
+    cortex_data = None
+    try:
+        with urllib.request.urlopen(f"{GATEWAY_URL}/health", timeout=2) as resp:
+            if resp.status == 200:
+                gw_ok = True
+    except Exception:
+        gw_ok = False
+
+    if gw_ok:
+        try:
+            with urllib.request.urlopen(f"{GATEWAY_URL}/memory/cortex?project_code={code}", timeout=3) as resp:
+                cortex_data = json.loads(resp.read().decode())
+        except Exception as e:
+            print(f"[!] Gateway reachable ({GATEWAY_URL}), tetapi gagal baca cortex: {e}")
+    print(f"[{'✓' if gw_ok else '!'}] Gateway ({GATEWAY_URL}): {'ONLINE' if gw_ok else 'OFFLINE (Driverless Mode)'}")
+
+    home_docs = os.path.expanduser(f"~/.locomo.agent/docs/{code}")
+    sandbox_docs = os.path.abspath(os.path.join(".docs", ".locomo"))
+    mem_dir = home_docs if os.path.isdir(home_docs) else (sandbox_docs if os.path.isdir(sandbox_docs) else None)
+    local_ok = False
+    if mem_dir:
+        found = [
+            name for name in ("id.json", "cortex.json", "changelog.md", "error-traces.log")
+            if os.path.exists(os.path.join(mem_dir, name))
+        ]
+        local_ok = "cortex.json" in found
+        print(f"[{'✓' if local_ok else '!'}] Trinity Memory ({mem_dir}): {', '.join(found) if found else 'EMPTY'}")
+        cortex_file = os.path.join(mem_dir, "cortex.json")
+        if cortex_data is None and os.path.exists(cortex_file):
+            try:
+                with open(cortex_file, "r", encoding="utf-8") as f:
+                    cortex_data = json.load(f)
+            except Exception:
+                pass
+    else:
+        print(f"[!] Trinity Memory: tidak ditemukan di {home_docs} maupun {sandbox_docs}")
+
+    if isinstance(cortex_data, dict):
+        ver = cortex_data.get("version", "?")
+        phase = cortex_data.get("current_phase", "?")
+        status = cortex_data.get("status", "?")
+        tasks = cortex_data.get("active_tasks") or []
+        print(f"[✓] Cortex v{ver} | Phase: {phase} | Status: {status} | Active Tasks: {len(tasks)}")
+    else:
+        print("[!] Cortex state tidak tersedia.")
+
+    if not gw_ok and not local_ok:
+        sys.exit(1)
+
+
 def ask_cmd(args):
     code = args.code or get_current_project_code()
     payload = {
@@ -605,6 +665,10 @@ def main():
     p_status = subparsers.add_parser("status", help="Lihat status Cortex kognitif project")
     p_status.add_argument("--code", help="Kode unik project", default=None)
 
+    # bootcheck
+    p_boot = subparsers.add_parser("bootcheck", help="Verifikasi .locomo, Trinity Memory, dan konektivitas Gateway")
+    p_boot.add_argument("--code", help="Kode unik project", default=None)
+
     # ensure (auto-init / auto-resync / version sync)
     p_ensure = subparsers.add_parser("ensure", help="Auto-init jika project baru atau auto-resync + update versi .locomo/AGENTS.md")
     p_ensure.add_argument("path", default=".", nargs="?", help="Path direktori project")
@@ -643,6 +707,8 @@ def main():
         migrate_cmd(args)
     elif args.command == "status":
         status_cmd(args)
+    elif args.command == "bootcheck":
+        bootcheck_cmd(args)
     elif args.command == "ensure":
         ensure_cmd(args)
     elif args.command == "ask":
