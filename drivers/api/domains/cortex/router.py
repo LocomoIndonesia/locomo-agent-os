@@ -37,6 +37,7 @@ from graphify_daemon import build_unified_context_bundle
 from core.config import settings
 from core.dlp import scrub_dlp_text
 from core.identity import resolve_agent_name as _resolve_agent_name
+from kernel.policy import PolicyRequest, evaluate_pre_execution
 import hashlib
 import logging
 
@@ -866,6 +867,15 @@ class MemoryStore(BaseModel):
 def store_memory(data: MemoryStore, request: Request):
     agent_name = _resolve_agent_name(request, data.agent_name)
     safe_code = validate_project_code(data.project_code, allow_global=False)
+    evaluate_pre_execution(
+        PolicyRequest(
+            operation="memory.store",
+            capability="memory.write",
+            project_code=safe_code,
+            principal=getattr(getattr(request, "state", None), "principal", None),
+            actor_attribution=agent_name,
+        )
+    )
     data.project_code = safe_code
     data.content = scrub_dlp_text(data.content or "")
     meta = data.metadata.copy() if data.metadata else {}
@@ -994,6 +1004,15 @@ def _rank_hybrid_memories(
 def query_memory(data: MemoryQuery, request: Request):
     agent_name = _resolve_agent_name(request, data.agent_name)
     safe_code = validate_project_code(data.project_code, allow_global=False)
+    evaluate_pre_execution(
+        PolicyRequest(
+            operation="memory.query",
+            capability="memory.read",
+            project_code=safe_code,
+            principal=getattr(getattr(request, "state", None), "principal", None),
+            actor_attribution=agent_name,
+        )
+    )
     embedding = generate_embedding(data.query)
     embedding = validate_embedding_dim(embedding, "generate_embedding")
 

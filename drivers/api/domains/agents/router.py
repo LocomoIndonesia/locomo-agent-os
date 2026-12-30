@@ -16,6 +16,8 @@ from domains.agents.service import (
 )
 from domains.agents.role_loader import load_roles, get_role, infer_role, match_wiki_skills_for_task
 from domains.agents.file_locks import acquire_locks, release_locks, transfer_locks, list_active_locks, renew_locks_for_task
+from core.identity import resolve_agent_name as _resolve_agent_name
+from kernel.policy import PolicyRequest, evaluate_pre_execution, finalize_permit
 
 router = APIRouter(tags=["Agents & Tasks"])
 
@@ -188,6 +190,7 @@ def api_create_task(data: TaskCreatePayload):
     cur.close()
     conn.close()
 
+
     return {
         "status": "success",
         "task": {
@@ -217,12 +220,27 @@ def api_create_task(data: TaskCreatePayload):
     }
 
 
+def _policy_check(request: Optional[Request], operation: str, capability: str, project_code: Optional[str]):
+    principal = getattr(getattr(request, "state", None), "principal", None)
+    actor = _resolve_agent_name(request)
+    return evaluate_pre_execution(
+        PolicyRequest(
+            operation=operation,
+            capability=capability,
+            project_code=project_code,
+            principal=principal,
+            actor_attribution=actor,
+        )
+    )
+
+
 @router.post("/tasks/claim-next")
-def api_claim_next_task(data: TaskClaimNextPayload):
+def api_claim_next_task(data: TaskClaimNextPayload, request: Request = None):
     """Atomic Queue Claim (project-scoped) menggunakan PostgreSQL FOR UPDATE SKIP LOCKED + Fencing Token."""
     project_code = data.project_code.strip()
     if not project_code:
         raise HTTPException(status_code=422, detail="project_code wajib diisi untuk isolasi proyek.")
+    _policy_check(request, "tasks.claim-next", "tasks.claim", project_code)
     conn = get_db_connection()
     cur = conn.cursor()
     try:
@@ -311,6 +329,7 @@ def api_claim_task(data: TaskClaimPayload):
     conn.commit()
     cur.close()
     conn.close()
+
     return {
         "status": "success",
         "task_id": str(row[0]),
@@ -325,7 +344,8 @@ def api_claim_task(data: TaskClaimPayload):
 
 
 @router.post("/tasks/heartbeat")
-def api_report_heartbeat(data: TaskHeartbeatPayload):
+def api_report_heartbeat(data: TaskHeartbeatPayload, request: Request = None):
+    _policy_check(request, "tasks.heartbeat", "tasks.claim", None)
     conn = get_db_connection()
     cur = conn.cursor()
     cur.execute("""
@@ -391,6 +411,7 @@ def api_recover_task(data: TaskRecoverPayload):
     cur.close()
     conn.close()
 
+
     return {
         "status": "success",
         "task_id": str(updated[0]),
@@ -402,7 +423,7 @@ def api_recover_task(data: TaskRecoverPayload):
 
 
 @router.post("/tasks/complete")
-def api_complete_task(data: TaskCompletePayload):
+def api_complete_task(data: TaskCompletePayload, request: Request = None):
     conn = get_db_connection()
     cur = conn.cursor()
     cur.execute("""
@@ -450,6 +471,9 @@ def api_complete_task(data: TaskCompletePayload):
             detail=f"Worker mismatch: task sedang dipegang oleh '{active_worker}', bukan '{data.worker_id}'."
         )
 
+    # 1c. Policy Kernel v1 Pre-Execution Gate (bound to task's actual project_code)
+    _decision = _policy_check(request, "tasks.complete", "tasks.complete", p_code)
+
     target_status = (data.status or "COMPLETED").upper()
 
     # 2. Deterministic Verifier Gate (Anti-False-Completion!)
@@ -490,6 +514,18 @@ def api_complete_task(data: TaskCompletePayload):
     conn.commit()
     cur.close()
     conn.close()
+
+    # Post-Execution Permit Commit (Policy Kernel v1)
+    if _decision.permit_id:
+        finalize_permit(
+            _decision.permit_id,
+            "committed",
+            evidence={
+                "task_id": str(row[0]),
+                "status": target_status,
+                "verifier_exit_code": data.verifier_exit_code,
+            },
+        )
 
     if data.result_summary and row[1]:
         try:
@@ -645,8 +681,9 @@ class LockReleasePayload(BaseModel):
 
 
 @router.post("/locks/acquire")
-def api_acquire_locks(data: LockAcquirePayload):
+def api_acquire_locks(data: LockAcquirePayload, request: Request = None):
     """Mengunci berkas untuk mencegah konflik edit simultan antar-agen (Zero Race Condition)."""
+    _policy_check(request, "locks.acquire", "locks.acquire", data.project_code)
     conn = get_db_connection()
     try:
         res = acquire_locks(conn, data.files, data.agent_id, data.project_code, data.task_id, data.ttl_seconds or 300)
@@ -658,8 +695,9 @@ def api_acquire_locks(data: LockAcquirePayload):
 
 
 @router.post("/locks/release")
-def api_release_locks(data: LockReleasePayload):
+def api_release_locks(data: LockReleasePayload, request: Request = None):
     """Melepaskan kunci berkas yang dipegang oleh seorang agen dalam proyek tertentu."""
+    _policy_check(request, "locks.release", "locks.release", data.project_code.strip())
     conn = get_db_connection()
     try:
         return release_locks(conn, data.files, data.agent_id, data.project_code.strip())
