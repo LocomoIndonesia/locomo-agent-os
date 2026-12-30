@@ -67,3 +67,6 @@ Desktop.ini
 drivers/api/query.py
 drivers/api/test_card.png
 *.pubxml
+
+# Allow source module (not secret data)
+!drivers/api/core/secrets.py
