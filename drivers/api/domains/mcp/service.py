@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 import contextvars
 import inspect
 import json
+import os
 from pathlib import Path
 import re
 from urllib.parse import unquote, urlsplit
@@ -158,7 +159,7 @@ def install_mcp(app, api):
                 args.setdefault("metadata", {})
             fn, positional, kwargs = api[fn_name], [api[model_name](**args)], {}
             if name in {"get_repo_map", "lookup_symbol", "resolve_tool_command"}:
-                kwargs["x_runtime_os"] = "wsl"
+                kwargs["x_runtime_os"] = os.getenv("LOCOMO_RUNTIME_OS") or ("windows" if os.name == "nt" else "wsl")
         else:
             raise ValueError(f"Unknown tool: {name}")
         # Attribute the calling harness (opencode/antigravity/...) for tracing.
@@ -278,7 +279,14 @@ def install_mcp(app, api):
         app=server, json_response=True, stateless=True,
         security_settings=TransportSecuritySettings(
             enable_dns_rebinding_protection=True,
-            allowed_hosts=["127.0.0.1:*", "localhost:*", "[::1]:*", "locomo-gateway:*", "gateway:*"],
+            allowed_hosts=[
+                h.strip()
+                for h in (
+                    os.getenv("MCP_ALLOWED_HOSTS")
+                    or "127.0.0.1:*,localhost:*,[::1]:*,locomo-gateway:*,locomo-dev-gateway:*,gateway:*,gateway-dev:*"
+                ).split(",")
+                if h.strip()
+            ],
             allowed_origins=["http://127.0.0.1:*", "http://localhost:*", "http://[::1]:*"],
         ),
     )

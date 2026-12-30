@@ -23,7 +23,10 @@ class Settings:
         "GATEWAY_URL",
         "http://localhost:8000" if os.getenv("LOCOMO_ENV") == "production" else "http://localhost:8100"
     )
-    GATEWAY_INTERNAL_URL: str = os.getenv("GATEWAY_INTERNAL_URL", "http://127.0.0.1:8000")
+    GATEWAY_INTERNAL_URL: str = os.getenv(
+        "GATEWAY_INTERNAL_URL",
+        "http://127.0.0.1:8000" if os.getenv("LOCOMO_ENV") == "production" else "http://127.0.0.1:8100"
+    )
     GATEWAY_WS_URL: str = os.getenv(
         "GATEWAY_WS_URL",
         GATEWAY_URL.replace("https://", "wss://").replace("http://", "ws://")

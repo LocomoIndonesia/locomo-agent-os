@@ -43,7 +43,9 @@ from domains.mcp.manifest import MCP_MANIFEST
 from domains.mcp.service import install_mcp
 from domains.mcp.registry import build_mcp_api_registry
 from capabilities_router import capabilities_router
-from domains.productivity.router import router as productivity_router
+_ENABLE_LEGACY_PRODUCTIVITY = os.getenv("LOCOMO_ENABLE_LEGACY_PRODUCTIVITY", "0").strip().lower() in {"1", "true", "yes", "on"}
+if _ENABLE_LEGACY_PRODUCTIVITY:
+    from domains.productivity.router import router as productivity_router
 from domains.integrations.router import router as integrations_router
 from domains.events.router import router as events_router
 from domains.registry.router import router as registry_router
@@ -73,7 +75,8 @@ app.include_router(cortex_router, tags=["Cortex & Memory"])
 app.include_router(agents_router, tags=["Agents & Tasks"])
 app.include_router(models_engine_router, tags=["Model Engine"])
 app.include_router(mcp_router, tags=["Tools & MCP"])
-app.include_router(productivity_router)
+if _ENABLE_LEGACY_PRODUCTIVITY:
+    app.include_router(productivity_router)
 app.include_router(integrations_router)
 app.include_router(events_router)
 app.include_router(registry_router)
