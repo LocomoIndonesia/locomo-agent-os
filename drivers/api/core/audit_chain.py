@@ -261,3 +261,55 @@ def verify_audit_chain(limit: int = 1000) -> dict[str, Any]:
         checked += 1
 
     return {"valid": True, "checked": checked, "head_hash": expected_prev}
+
+
+def write_audit_checkpoint(
+    checkpoint_dir: Optional[str] = None,
+    signer=None,
+    limit: int = 1000,
+) -> dict[str, Any]:
+    """Append an external tamper-evident checkpoint of `os_audit_chain` (Q5 LOCKED).
+
+    - Standalone `core` mode (no keylocker): appends JSONL to
+      `<LOCOMO_HOME>/audit-checkpoints/audit-YYYY-MM.jsonl`.
+    - When `locomo.keylocker` is active & permitted, callers pass `signer(payload_str)`
+      returning `{"signature": ..., "signer_ref": ...}`.
+    """
+    import os
+    from pathlib import Path
+    from core.config import settings
+
+    result = verify_audit_chain(limit=limit)
+    now = datetime.now(timezone.utc)
+    base_dir = Path(checkpoint_dir or os.path.join(settings.LOCOMO_HOME, "audit-checkpoints"))
+    base_dir.mkdir(parents=True, exist_ok=True)
+    target = base_dir / f"audit-{now.strftime('%Y-%m')}.jsonl"
+
+    record: dict[str, Any] = {
+        "timestamp": now.isoformat(),
+        "gateway_version": settings.GATEWAY_VERSION,
+        "valid": bool(result.get("valid")),
+        "checked": int(result.get("checked", 0)),
+        "head_hash": result.get("head_hash"),
+        "mode": "standalone",
+    }
+    if not result.get("valid"):
+        record["broken_seq_id"] = result.get("broken_seq_id")
+        record["reason"] = result.get("reason")
+
+    if signer is not None:
+        canonical = _canonical_json(record)
+        sig_info = signer(canonical) or {}
+        record["mode"] = "keylocker_signed"
+        record["signature"] = sig_info.get("signature")
+        record["signer_ref"] = sig_info.get("signer_ref")
+
+    with target.open("a", encoding="utf-8") as fh:
+        fh.write(_canonical_json(record) + "\n")
+    try:
+        os.chmod(target, 0o600)
+    except OSError:
+        pass
+
+    record["checkpoint_file"] = str(target)
+    return record

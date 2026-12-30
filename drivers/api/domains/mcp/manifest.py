@@ -411,6 +411,43 @@ MCP_MANIFEST = {
             "name": "Locomo Worker Agents Registry",
             "mimeType": "application/json"
         }
+    ],
+    "prompts": [
+        {
+            "name": "locomo_boot_and_sync",
+            "description": "Auto-boot, resync cortex/changelog/error, dan cek versi pointer .locomo proyek",
+            "arguments": [
+                {"name": "project_code", "description": "Kode proyek aktif", "required": True}
+            ],
+            "template": "Panggil MCP tool ensure_project_context untuk project_code='{project_code}', lalu laporkan fase aktif, task terakhir, dan status versi .locomo secara ringkas."
+        },
+        {
+            "name": "locomo_plan_task",
+            "description": "Rancang rencana kerja berbatas scope sebelum mengedit kode",
+            "arguments": [
+                {"name": "project_code", "description": "Kode proyek aktif", "required": True},
+                {"name": "goal", "description": "Tujuan task", "required": True}
+            ],
+            "template": "Untuk project '{project_code}', baca konteks via query_memory lalu susun rencana atomik untuk: {goal}. Sertakan file scope dan kriteria verifikasi."
+        },
+        {
+            "name": "locomo_verify_and_complete",
+            "description": "Verifikasi bukti objektif lalu selesaikan task dengan fencing_token",
+            "arguments": [
+                {"name": "task_id", "description": "ID task aktif", "required": True},
+                {"name": "fencing_token", "description": "Fencing token aktif dari claim_task", "required": True}
+            ],
+            "template": "Jalankan verifikasi nyata untuk task '{task_id}', lalu panggil complete_task dengan fencing_token={fencing_token}, verifier_exit_code, dan ringkasan bukti."
+        },
+        {
+            "name": "locomo_record_decision",
+            "description": "Simpan keputusan arsitektur & changelog secara zero-amnesia",
+            "arguments": [
+                {"name": "project_code", "description": "Kode proyek aktif", "required": True},
+                {"name": "decision", "description": "Ringkasan keputusan", "required": True}
+            ],
+            "template": "Catat keputusan berikut ke store_memory (tanpa rahasia plaintext) dan append_changelog untuk '{project_code}': {decision}"
+        }
     ]
 }
 

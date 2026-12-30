@@ -322,7 +322,7 @@ def init_cmd(args):
         mcp_data["mcpServers"] = {}
     mcp_data["mcpServers"]["locomo"] = {
         "type": "http",
-        "url": f"{GATEWAY_URL}/mcp",
+        "url": f"{GATEWAY_URL}/mcp?profile=core",
     }
     with open(mcp_path, "w", encoding="utf-8") as f:
         json.dump(mcp_data, f, indent=2)

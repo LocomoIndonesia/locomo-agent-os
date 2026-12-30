@@ -12,7 +12,7 @@ import json
 import os
 from pathlib import Path
 import re
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from mcp import types
 from mcp.server.lowlevel import Server
@@ -42,6 +42,51 @@ def project_path(home, code):
 _request_identity: contextvars.ContextVar[dict] = contextvars.ContextVar(
     "locomo_mcp_request_identity", default={}
 )
+_request_profile: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "locomo_mcp_profile", default="full"
+)
+
+# Q6: Lean MCP tool profiles (default without ?profile= remains 'full' for 1-2 minor releases)
+_PROFILE_TOOLS = {
+    "core": {
+        "ensure_project_context",
+        "get_cortex_state",
+        "query_memory",
+        "store_memory",
+        "append_changelog",
+        "append_error_trace",
+        "lookup_symbol",
+        "get_repo_map",
+        "registry_discover_tools",
+        "registry_invoke_tool",
+    },
+    "orchestrator": {
+        "ensure_project_context",
+        "get_cortex_state",
+        "query_memory",
+        "store_memory",
+        "append_changelog",
+        "append_error_trace",
+        "lookup_symbol",
+        "get_repo_map",
+        "registry_discover_tools",
+        "registry_invoke_tool",
+        "create_orchestration_task",
+        "claim_task",
+        "report_task_heartbeat",
+        "complete_task",
+        "list_active_tasks",
+        "list_projects",
+    },
+}
+
+
+def filter_tools_for_profile(tools: list[dict], profile: str) -> list[dict]:
+    norm = (profile or "full").strip().lower()
+    allowed = _PROFILE_TOOLS.get(norm)
+    if allowed is None:
+        return tools
+    return [t for t in tools if t.get("name") in allowed]
 
 from core.identity import KNOWN_HARNESSES as _KNOWN_HARNESSES, resolve_agent_from_headers
 
@@ -94,11 +139,13 @@ def install_mcp(app, api):
 
     @server.list_tools()
     async def list_tools():
+        active_profile = _request_profile.get()
+        selected_manifest_tools = filter_tools_for_profile(manifest["tools"], active_profile)
         core_tools = [types.Tool(**tool, annotations=types.ToolAnnotations(
             readOnlyHint=tool["name"] in read_only,
             destructiveHint=tool["name"] not in non_destructive,
             openWorldHint=tool["name"] in {"semantic_ask", "query_memory", "store_memory", "delegate_to_worker_agent", "create_orchestration_task", "registry_invoke_tool"},
-        )) for tool in manifest["tools"]]
+        )) for tool in selected_manifest_tools]
         # Dynamically attach ACTIVE services configured with expose_mode='eager' (AD-018)
         eager_fn = api.get("list_eager_mcp_tools")
         if eager_fn:
@@ -236,6 +283,42 @@ def install_mcp(app, api):
             isError=isinstance(result, dict) and result.get("status") == "error",
         )
 
+    @server.list_prompts()
+    async def list_prompts():
+        return [
+            types.Prompt(
+                name=p["name"],
+                description=p.get("description", ""),
+                arguments=[
+                    types.PromptArgument(
+                        name=a["name"],
+                        description=a.get("description", ""),
+                        required=bool(a.get("required", False)),
+                    )
+                    for a in p.get("arguments", [])
+                ],
+            )
+            for p in manifest.get("prompts", [])
+        ]
+
+    @server.get_prompt()
+    async def get_prompt(name: str, arguments: dict | None = None):
+        prompts = {p["name"]: p for p in manifest.get("prompts", [])}
+        if name not in prompts:
+            raise ValueError(f"Unknown prompt: {name}")
+        p = prompts[name]
+        args = arguments or {}
+        text = p["template"].format_map({**{a["name"]: "" for a in p.get("arguments", [])}, **args})
+        return types.GetPromptResult(
+            description=p.get("description", ""),
+            messages=[
+                types.PromptMessage(
+                    role="user",
+                    content=types.TextContent(type="text", text=text),
+                )
+            ],
+        )
+
     @server.list_resources()
     async def list_resources():
         return [types.Resource(**r) for r in manifest["resources"] if "{" not in r["uri"]]
@@ -303,6 +386,7 @@ def install_mcp(app, api):
             # Capture caller identity headers for agent attribution in call_tool.
             # Scope headers are list[tuple[bytes, bytes]]; store lowercase decoded map.
             token = None
+            prof_token = None
             try:
                 if scope.get("type") == "http":
                     raw = scope.get("headers") or []
@@ -312,6 +396,11 @@ def install_mcp(app, api):
                             headers[k.decode("latin-1").lower()] = v.decode("latin-1")
                         except Exception:
                             continue
+                    qs = parse_qs((scope.get("query_string") or b"").decode("latin-1"))
+                    profile_val = (qs.get("profile") or ["full"])[0].strip().lower()
+                    if profile_val not in ("core", "orchestrator", "full"):
+                        profile_val = "full"
+                    prof_token = _request_profile.set(profile_val)
                     token = _request_identity.set({
                         "user-agent": headers.get("user-agent", ""),
                         "x-agent-name": headers.get("x-agent-name", ""),
@@ -321,6 +410,8 @@ def install_mcp(app, api):
             finally:
                 if token is not None:
                     _request_identity.reset(token)
+                if prof_token is not None:
+                    _request_profile.reset(prof_token)
 
     app.router.lifespan_context = lifespan
     # An ASGI Route preserves /mcp exactly, without a trailing-slash redirect.
