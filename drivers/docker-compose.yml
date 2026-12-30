@@ -34,12 +34,11 @@ services:
 
   gateway:
     container_name: locomo-gateway
+    image: ${LOCOMO_GATEWAY_IMAGE:-locomo-gateway:latest}
     build:
       context: ./api
     ports:
-      - "127.0.0.1:8000:8000"     # HTTP & MCP API
-      - "127.0.0.1:8001:8001"     # WebSocket
-      - "127.0.0.1:18889:18889"   # A2A Agent-to-Agent (Port 18789 reserved for OpenClaw Gateway)
+      - "127.0.0.1:8000:8000"     # HTTP & MCP API (SSE + WS multiplexed)
     depends_on:
       pgvector-db:
         condition: service_healthy
