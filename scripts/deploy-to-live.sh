@@ -36,7 +36,8 @@ VERSION_TAG="${LOCOMO_VERSION_TAG:-v12.5.0-${GIT_SHA}}"
 NEW_IMAGE="${IMAGE_REPO}:${VERSION_TAG}"
 ROLLBACK_IMAGE="${IMAGE_REPO}:rollback"
 TIMESTAMP="$(date +%Y%m%d_%H%M%S)"
-BACKUP_DIR="${LOCOMO_BACKUP_DIR:-${HOME}/.locomo.agent/backups}/${TIMESTAMP}"
+BACKUP_BASE="${LOCOMO_BACKUP_DIR:-${HOME}/.locomo.agent/backups}"
+BACKUP_DIR="${BACKUP_BASE}/${TIMESTAMP}"
 ACTOR="${LOCOMO_DEPLOY_ACTOR:-$(whoami)}"
 ROTATE_KEY="${LOCOMO_ROTATE_LIVE_KEY:-0}"
 
@@ -57,7 +58,7 @@ echo "========================================================"
 if [ "${MODE}" = "dry-run" ]; then
   echo "[DRY-RUN] 1. Pre-flight check DEV ${DEV_GATEWAY}/health"
   curl -sf "${DEV_GATEWAY}/health" >/dev/null && echo "          -> DEV healthy" || echo "          -> [WARN] DEV unreachable"
-  echo "[DRY-RUN] 2. Backup live DB -> ${BACKUP_DIR}/live_db_${TIMESTAMP}.sql"
+  echo "[DRY-RUN] 2. Clean previous backups in ${BACKUP_BASE} (retention=1), then backup live DB (gzip) -> ${BACKUP_DIR}/live_db_${TIMESTAMP}.sql.gz"
   echo "[DRY-RUN] 3. Retag current LIVE image -> ${ROLLBACK_IMAGE}"
   echo "[DRY-RUN] 4. Build tagged image ${NEW_IMAGE} from ${DEV_SOURCE}"
   echo "[DRY-RUN] 5. Ensure LIVE COGNITIVE_API_KEY in ${LIVE_ENV_FILE} (chmod 0600, rotate=${ROTATE_KEY}, zero plaintext logged)"
@@ -75,10 +76,14 @@ curl -sf "${DEV_GATEWAY}/health" >/dev/null || {
   exit 1
 }
 
-echo "[STEP 2] Backing up LIVE database..."
+echo "[STEP 2] Cleaning previous backups in ${BACKUP_BASE} (retention=1) and creating compressed backup..."
+if [ -n "${BACKUP_BASE}" ] && [ "${BACKUP_BASE}" != "/" ] && [ -d "${BACKUP_BASE}" ]; then
+  find "${BACKUP_BASE}" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+fi
 mkdir -p "${BACKUP_DIR}"
-docker exec "${DB_CONTAINER}" pg_dump -U "${DB_USER}" "${DB_NAME}" > "${BACKUP_DIR}/live_db_${TIMESTAMP}.sql"
-echo "[STEP 2] Saved ${BACKUP_DIR}/live_db_${TIMESTAMP}.sql"
+BACKUP_FILE="${BACKUP_DIR}/live_db_${TIMESTAMP}.sql.gz"
+docker exec "${DB_CONTAINER}" pg_dump -U "${DB_USER}" "${DB_NAME}" | gzip > "${BACKUP_FILE}"
+echo "[STEP 2] Saved ${BACKUP_FILE} ($(du -h "${BACKUP_FILE}" | cut -f1))"
 
 echo "[STEP 3] Tagging current LIVE image as ${ROLLBACK_IMAGE}..."
 CURRENT_IMAGE="$(docker inspect "${LIVE_CONTAINER}" --format '{{.Config.Image}}' 2>/dev/null || true)"
@@ -143,7 +148,7 @@ if [ "${OK}" = "1" ]; then
      VALUES ('dev', 'live', '${VERSION_TAG}', '${ACTOR}', 'cli', 'SUCCESS', 'Q2+Q8 tagged image promotion', '${BACKUP_DIR}');" 2>/dev/null || true
 else
   echo "[ROLLBACK] Verification failed! Restoring DB and ${ROLLBACK_IMAGE}..."
-  docker exec -i "${DB_CONTAINER}" psql -U "${DB_USER}" -d "${DB_NAME}" < "${BACKUP_DIR}/live_db_${TIMESTAMP}.sql" || true
+  gunzip -c "${BACKUP_DIR}/live_db_${TIMESTAMP}.sql.gz" | docker exec -i "${DB_CONTAINER}" psql -U "${DB_USER}" -d "${DB_NAME}" || true
   if docker image inspect "${ROLLBACK_IMAGE}" >/dev/null 2>&1; then
     export LOCOMO_GATEWAY_IMAGE="${ROLLBACK_IMAGE}"
     docker compose -f "${LIVE_COMPOSE_FILE}" --env-file "${LIVE_ENV_FILE}" up -d --no-deps --force-recreate gateway || true
