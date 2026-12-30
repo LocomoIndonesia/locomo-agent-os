@@ -32,8 +32,11 @@ def acquire_locks(
 
     cur = conn.cursor()
     try:
-        # 1. Bersihkan kunci expired terlebih dahulu
-        cur.execute("DELETE FROM file_locks WHERE expires_at < NOW();")
+        # 0. Serialisasi acquire per proyek dalam transaksi (Zero Race Condition)
+        cur.execute("SELECT pg_advisory_xact_lock(hashtext('file_lock:' || %s));", (project_code,))
+
+        # 1. Bersihkan kunci expired di proyek ini terlebih dahulu
+        cur.execute("DELETE FROM file_locks WHERE project_code = %s AND expires_at < NOW();", (project_code,))
 
         # 2. Cek apakah ada file yang sedang dikunci oleh agen LAIN di proyek yang SAMA
         placeholders = ",".join(["%s"] * len(files))
@@ -92,23 +95,30 @@ def acquire_locks(
 def release_locks(
     conn,
     files: Optional[List[str]],
-    agent_id: str
+    agent_id: str,
+    project_code: str,
 ) -> Dict[str, Any]:
-    """Melepaskan kunci berkas yang dipegang oleh seorang agen."""
+    """Melepaskan kunci berkas yang dipegang oleh seorang agen dalam proyek tertentu."""
+    if not project_code or not str(project_code).strip():
+        raise ValueError("project_code wajib diisi saat melepaskan file locks.")
     cur = conn.cursor()
     try:
+        cur.execute("SELECT pg_advisory_xact_lock(hashtext('file_lock:' || %s));", (project_code,))
         if files:
             placeholders = ",".join(["%s"] * len(files))
             cur.execute(f"""
                 DELETE FROM file_locks
-                WHERE agent_id = %s AND file_path IN ({placeholders});
-            """, (agent_id, *files))
+                WHERE project_code = %s AND agent_id = %s AND file_path IN ({placeholders});
+            """, (project_code, agent_id, *files))
         else:
-            cur.execute("DELETE FROM file_locks WHERE agent_id = %s;", (agent_id,))
+            cur.execute(
+                "DELETE FROM file_locks WHERE project_code = %s AND agent_id = %s;",
+                (project_code, agent_id),
+            )
 
         deleted_count = cur.rowcount
         conn.commit()
-        return {"status": "success", "released_count": deleted_count}
+        return {"status": "success", "project_code": project_code, "released_count": deleted_count}
     except Exception as e:
         conn.rollback()
         raise e
@@ -120,25 +130,30 @@ def transfer_locks(
     conn,
     from_agent_id: str,
     to_agent_id: str,
-    task_id: Optional[str] = None
+    task_id: Optional[str] = None,
+    project_code: Optional[str] = None,
 ) -> int:
     """Mengalihkan seluruh kepemilikan kunci berkas saat task handoff antar-agen."""
     cur = conn.cursor()
     try:
+        conditions = ["agent_id = %s"]
+        params: List[Any] = [to_agent_id, from_agent_id]
         if task_id:
-            cur.execute("""
+            conditions.append("task_id = %s")
+            params.append(task_id)
+        if project_code:
+            conditions.append("project_code = %s")
+            params.append(project_code)
+        where_sql = " AND ".join(conditions)
+        cur.execute(
+            f"""
                 UPDATE file_locks
                 SET agent_id = %s,
                     expires_at = NOW() + INTERVAL '300 seconds'
-                WHERE agent_id = %s AND task_id = %s;
-            """, (to_agent_id, from_agent_id, task_id))
-        else:
-            cur.execute("""
-                UPDATE file_locks
-                SET agent_id = %s,
-                    expires_at = NOW() + INTERVAL '300 seconds'
-                WHERE agent_id = %s;
-            """, (to_agent_id, from_agent_id))
+                WHERE {where_sql};
+            """,
+            tuple(params),
+        )
 
         transferred = cur.rowcount
         conn.commit()

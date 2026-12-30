@@ -24,7 +24,7 @@ from fastapi.responses import JSONResponse
 from pgvector.psycopg2 import register_vector
 
 from core.config import settings
-from core.auth import optional_api_key_middleware
+from core.auth import assert_startup_auth_config, optional_api_key_middleware
 from core.database import get_db_connection, init_db_pool
 from task_watchdog import watchdog_loop
 from graphify_daemon import graphify_daemon_loop
@@ -127,6 +127,9 @@ def _handle_stale_task(task: dict) -> None:
 # ── Startup & Lifecycle Event ─────────────────────────────────────────────────
 @app.on_event("startup")
 async def startup_event():
+    # 0. Fail-closed auth guard (production / strict mode requires COGNITIVE_API_KEY)
+    assert_startup_auth_config()
+
     # 1. Inisialisasi Database Connection Pool
     init_db_pool()
 

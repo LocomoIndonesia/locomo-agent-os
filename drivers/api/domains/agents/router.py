@@ -1,6 +1,6 @@
 from domains.agents.models import *
 from fastapi import APIRouter, HTTPException, Request, Header
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any
 from datetime import datetime
 import json
@@ -113,14 +113,14 @@ class TaskClaimPayload(BaseModel):
 
 
 class TaskClaimNextPayload(BaseModel):
-    worker_id: str
-    project_code: Optional[str] = None
+    worker_id: str = Field(..., min_length=1)
+    project_code: str = Field(..., min_length=1)
     worktree_path: Optional[str] = None
 
 
 class TaskHeartbeatPayload(BaseModel):
-    task_id: str
-    fencing_token: Optional[int] = None
+    task_id: str = Field(..., min_length=1)
+    fencing_token: int = Field(..., ge=1)
 
 
 class TaskRecoverPayload(BaseModel):
@@ -129,10 +129,11 @@ class TaskRecoverPayload(BaseModel):
 
 
 class TaskCompletePayload(BaseModel):
-    task_id: str
+    task_id: str = Field(..., min_length=1)
     status: Optional[str] = "COMPLETED"
     result_summary: Optional[str] = None
-    fencing_token: Optional[int] = None
+    fencing_token: int = Field(..., ge=1)
+    worker_id: Optional[str] = None
     verifier_exit_code: Optional[int] = None
     verifier_output: Optional[str] = None
 
@@ -218,28 +219,21 @@ def api_create_task(data: TaskCreatePayload):
 
 @router.post("/tasks/claim-next")
 def api_claim_next_task(data: TaskClaimNextPayload):
-    """Atomic Queue Claim menggunakan PostgreSQL FOR UPDATE SKIP LOCKED + Fencing Token."""
+    """Atomic Queue Claim (project-scoped) menggunakan PostgreSQL FOR UPDATE SKIP LOCKED + Fencing Token."""
+    project_code = data.project_code.strip()
+    if not project_code:
+        raise HTTPException(status_code=422, detail="project_code wajib diisi untuk isolasi proyek.")
     conn = get_db_connection()
     cur = conn.cursor()
     try:
-        if data.project_code:
-            cur.execute("""
-                SELECT task_id, project_code, label
-                FROM task_registry
-                WHERE status IN ('PENDING', 'STALE') AND project_code = %s
-                ORDER BY created_at ASC
-                FOR UPDATE SKIP LOCKED
-                LIMIT 1;
-            """, (data.project_code,))
-        else:
-            cur.execute("""
-                SELECT task_id, project_code, label
-                FROM task_registry
-                WHERE status IN ('PENDING', 'STALE')
-                ORDER BY created_at ASC
-                FOR UPDATE SKIP LOCKED
-                LIMIT 1;
-            """)
+        cur.execute("""
+            SELECT task_id, project_code, label
+            FROM task_registry
+            WHERE status IN ('PENDING', 'STALE') AND project_code = %s
+            ORDER BY created_at ASC
+            FOR UPDATE SKIP LOCKED
+            LIMIT 1;
+        """, (project_code,))
         cand = cur.fetchone()
         if not cand:
             conn.commit()
@@ -334,20 +328,12 @@ def api_claim_task(data: TaskClaimPayload):
 def api_report_heartbeat(data: TaskHeartbeatPayload):
     conn = get_db_connection()
     cur = conn.cursor()
-    if data.fencing_token is not None:
-        cur.execute("""
-            UPDATE task_registry
-            SET last_heartbeat = NOW()
-            WHERE task_id = %s AND status = 'IN_PROGRESS' AND fencing_token = %s
-            RETURNING task_id, last_heartbeat, fencing_token;
-        """, (data.task_id, data.fencing_token))
-    else:
-        cur.execute("""
-            UPDATE task_registry
-            SET last_heartbeat = NOW()
-            WHERE task_id = %s AND status = 'IN_PROGRESS'
-            RETURNING task_id, last_heartbeat, fencing_token;
-        """, (data.task_id,))
+    cur.execute("""
+        UPDATE task_registry
+        SET last_heartbeat = NOW()
+        WHERE task_id = %s AND status = 'IN_PROGRESS' AND fencing_token = %s
+        RETURNING task_id, last_heartbeat, fencing_token;
+    """, (data.task_id, data.fencing_token))
     row = cur.fetchone()
     conn.commit()
     cur.close()
@@ -355,7 +341,7 @@ def api_report_heartbeat(data: TaskHeartbeatPayload):
     if not row:
         conn.close()
         raise HTTPException(
-            status_code=409 if data.fencing_token is not None else 404,
+            status_code=409,
             detail="Heartbeat ditolak: task tidak IN_PROGRESS atau fencing_token kedaluwarsa (stale worker)."
         )
 
@@ -420,7 +406,7 @@ def api_complete_task(data: TaskCompletePayload):
     conn = get_db_connection()
     cur = conn.cursor()
     cur.execute("""
-        SELECT task_id, project_code, label, status, fencing_token, attempt_id, verifier_cmd
+        SELECT task_id, project_code, label, status, fencing_token, attempt_id, verifier_cmd, worker_id
         FROM task_registry
         WHERE task_id = %s
         FOR UPDATE;
@@ -432,16 +418,36 @@ def api_complete_task(data: TaskCompletePayload):
         conn.close()
         raise HTTPException(status_code=404, detail="Task tidak ditemukan.")
 
-    _, p_code, label, cur_status, active_token, attempt_id, verifier_cmd = existing
+    _, p_code, label, cur_status, active_token, attempt_id, verifier_cmd, active_worker = existing
 
-    # 1. Fencing Token Check (Anti Split-Brain!)
-    if data.fencing_token is not None and int(data.fencing_token) != int(active_token or 0):
+    # 0. State Machine Guard (wajib IN_PROGRESS)
+    if cur_status != "IN_PROGRESS":
+        conn.commit()
+        cur.close()
+        conn.close()
+        raise HTTPException(
+            status_code=409,
+            detail=f"Task tidak dapat diselesaikan karena berstatus '{cur_status}' (wajib IN_PROGRESS)."
+        )
+
+    # 1. Fencing Token Check (Wajib & Anti Split-Brain!)
+    if int(data.fencing_token) != int(active_token or 0):
         conn.commit()
         cur.close()
         conn.close()
         raise HTTPException(
             status_code=409,
             detail=f"Stale fencing_token ({data.fencing_token} != aktif {active_token}) ditolak — hasil worker lama dibuang."
+        )
+
+    # 1b. Optional worker_id ownership match
+    if data.worker_id and active_worker and data.worker_id != active_worker:
+        conn.commit()
+        cur.close()
+        conn.close()
+        raise HTTPException(
+            status_code=409,
+            detail=f"Worker mismatch: task sedang dipegang oleh '{active_worker}', bukan '{data.worker_id}'."
         )
 
     target_status = (data.status or "COMPLETED").upper()
@@ -593,8 +599,8 @@ def api_handoff_task(task_id: str, data: TaskHandoffPayload):
 
         old_worker = row[4] or "unknown"
 
-        # Transfer file locks yang terikat ke task ini ke agen baru
-        transferred_locks = transfer_locks(conn, old_worker, data.to_agent, task_id)
+        # Transfer file locks yang terikat ke task ini ke agen baru (project-scoped)
+        transferred_locks = transfer_locks(conn, old_worker, data.to_agent, task_id, project_code=row[1])
 
         # Update task_registry
         cur.execute("""
@@ -633,7 +639,8 @@ class LockAcquirePayload(BaseModel):
 
 
 class LockReleasePayload(BaseModel):
-    agent_id: str
+    agent_id: str = Field(..., min_length=1)
+    project_code: str = Field(..., min_length=1)
     files: Optional[List[str]] = None
 
 
@@ -652,10 +659,10 @@ def api_acquire_locks(data: LockAcquirePayload):
 
 @router.post("/locks/release")
 def api_release_locks(data: LockReleasePayload):
-    """Melepaskan kunci berkas yang dipegang oleh seorang agen."""
+    """Melepaskan kunci berkas yang dipegang oleh seorang agen dalam proyek tertentu."""
     conn = get_db_connection()
     try:
-        return release_locks(conn, data.files, data.agent_id)
+        return release_locks(conn, data.files, data.agent_id, data.project_code.strip())
     finally:
         conn.close()
 

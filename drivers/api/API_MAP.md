@@ -14,7 +14,6 @@ Dokumen ini dihasilkan secara otomatis sebagai **Single Source of Truth** peta A
 - [Event Bus & Live Stream Context](#event-bus--live-stream-context) (4 endpoints)
 - [Global Config](#global-config) (4 endpoints)
 - [Model Engine](#model-engine) (4 endpoints)
-- [Notifications](#notifications) (4 endpoints)
 - [OS AI FinOps & Budgets](#os-ai-finops--budgets) (3 endpoints)
 - [OS Job Scheduler](#os-job-scheduler) (9 endpoints)
 - [OS Service & MCP Registry](#os-service--mcp-registry) (15 endpoints)
@@ -23,8 +22,6 @@ Dokumen ini dihasilkan secara otomatis sebagai **Single Source of Truth** peta A
 - [System Health](#system-health) (1 endpoints)
 - [Third-Party Integrations Hub](#third-party-integrations-hub) (7 endpoints)
 - [Tools & MCP](#tools--mcp) (6 endpoints)
-- [Voice Engine](#voice-engine) (6 endpoints)
-- [WhatsApp Integration](#whatsapp-integration) (3 endpoints)
 - [WikiSkills](#wikiskills) (5 endpoints)
 
 ---
@@ -177,7 +174,7 @@ Melihat seluruh berkas yang saat ini sedang dikunci di sistem.
 
 ### `POST` `/locks/release`
 
-Melepaskan kunci berkas yang dipegang oleh seorang agen.
+Melepaskan kunci berkas yang dipegang oleh seorang agen dalam proyek tertentu.
 
 **Request Body (`application/json`):**
 
@@ -262,7 +259,7 @@ Api Claim Task
 
 ### `POST` `/tasks/claim-next`
 
-Atomic Queue Claim menggunakan PostgreSQL FOR UPDATE SKIP LOCKED + Fencing Token.
+Atomic Queue Claim (project-scoped) menggunakan PostgreSQL FOR UPDATE SKIP LOCKED + Fencing Token.
 
 **Request Body (`application/json`):**
 
@@ -1139,66 +1136,6 @@ Melakukan riset dan memberikan ringkasan menggunakan LLM Gateway.
 
 - **`HTTP 200`**: Successful Response
 - **`HTTP 422`**: Validation Error
-
----
-
-## Notifications
-
-### `POST` `/notify/inbound`
-
-Menerima event notifikasi dari Windows Desktop dan mencatatnya ke DB dengan kepatuhan privasi.
-
-**Request Body (`application/json`):**
-
-- Payload Model: `InboundNotificationRequest`
-
-**Responses:**
-
-- **`HTTP 200`**: Successful Response
-- **`HTTP 422`**: Validation Error
-
----
-
-### `POST` `/notify/read`
-
-Menandai notifikasi sebagai telah diumumkan / dibaca.
-
-**Request Body (`application/json`):**
-
-- Payload Model: `MarkReadRequest`
-
-**Responses:**
-
-- **`HTTP 200`**: Successful Response
-- **`HTTP 422`**: Validation Error
-
----
-
-### `GET` `/notify/recent`
-
-Mengambil daftar notifikasi terbaru dari log.
-
-**Parameters:**
-
-| Parameter | In | Type | Required | Description |
-|:---|:---:|:---:|:---:|:---|
-| `limit` | `query` | `integer` | No | - |
-| `unread_only` | `query` | `boolean` | No | - |
-
-**Responses:**
-
-- **`HTTP 200`**: Successful Response
-- **`HTTP 422`**: Validation Error
-
----
-
-### `GET` `/notify/summary`
-
-Menghasilkan ringkasan kalimat natural untuk dibacakan oleh iBot Voice Agent.
-
-**Responses:**
-
-- **`HTTP 200`**: Successful Response
 
 ---
 
@@ -2121,140 +2058,6 @@ Menghasilkan manifest tool yang diizinkan dan relevan sesuai sidik jari tech sta
 
 - **`HTTP 200`**: Successful Response
 - **`HTTP 422`**: Validation Error
-
----
-
-## Voice Engine
-
-### `POST` `/voice/ask`
-
-End-to-End REST: Menerima teks pertanyaan -> LLM Kognitif berkonteks -> Menghasilkan audio jawaban.
-
-**Request Body (`application/json`):**
-
-- Payload Model: `AskRequest`
-
-**Responses:**
-
-- **`HTTP 200`**: Successful Response
-- **`HTTP 422`**: Validation Error
-
----
-
-### `GET` `/voice/greeting`
-
-Mengembalikan byte audio sambutan pembuka dinamis (MP3/WAV) untuk diputar saat aplikasi boot.
-
-**Parameters:**
-
-| Parameter | In | Type | Required | Description |
-|:---|:---:|:---:|:---:|:---|
-| `project_code` | `query` | `string` | No | - |
-
-**Responses:**
-
-- **`HTTP 200`**: Successful Response
-- **`HTTP 422`**: Validation Error
-
----
-
-### `GET` `/voice/status`
-
-Pemeriksaan kesehatan STT (Faster-Whisper), TTS (Edge-TTS), dan Wyoming Piper.
-
-**Responses:**
-
-- **`HTTP 200`**: Successful Response
-
----
-
-### `GET` `/voice/traces`
-
-Mengambil riwayat log telemetri aktivitas suara dari PostgreSQL.
-
-**Parameters:**
-
-| Parameter | In | Type | Required | Description |
-|:---|:---:|:---:|:---:|:---|
-| `limit` | `query` | `integer` | No | - |
-
-**Responses:**
-
-- **`HTTP 200`**: Successful Response
-- **`HTTP 422`**: Validation Error
-
----
-
-### `POST` `/voice/transcribe`
-
-Transkripsi file audio (WAV/MP3) menjadi teks.
-
-**Request Body (`application/json`):**
-
-
-**Responses:**
-
-- **`HTTP 200`**: Successful Response
-- **`HTTP 422`**: Validation Error
-
----
-
-### `POST` `/voice/tts`
-
-Sintesis teks menjadi file audio streaming.
-
-**Request Body (`application/json`):**
-
-- Payload Model: `TTSRequest`
-
-**Responses:**
-
-- **`HTTP 200`**: Successful Response
-- **`HTTP 422`**: Validation Error
-
----
-
-## WhatsApp Integration
-
-### `GET` `/whatsapp/messages`
-
-Mengambil daftar ringkasan pesan terkini dari store lokal wacli (metadata only).
-
-**Parameters:**
-
-| Parameter | In | Type | Required | Description |
-|:---|:---:|:---:|:---:|:---|
-| `limit` | `query` | `integer` | No | - |
-
-**Responses:**
-
-- **`HTTP 200`**: Successful Response
-- **`HTTP 422`**: Validation Error
-
----
-
-### `POST` `/whatsapp/send`
-
-Mengirim pesan teks ke nomor WhatsApp penerima via wacli.
-
-**Request Body (`application/json`):**
-
-- Payload Model: `WASendRequest`
-
-**Responses:**
-
-- **`HTTP 200`**: Successful Response
-- **`HTTP 422`**: Validation Error
-
----
-
-### `GET` `/whatsapp/status`
-
-Memeriksa status pairing / login WhatsApp di wacli.
-
-**Responses:**
-
-- **`HTTP 200`**: Successful Response
 
 ---
 

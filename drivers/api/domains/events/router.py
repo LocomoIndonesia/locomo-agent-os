@@ -10,6 +10,7 @@ from collections import deque
 from fastapi import APIRouter, HTTPException, Request, BackgroundTasks, WebSocket, WebSocketDisconnect
 from fastapi.responses import StreamingResponse
 from typing import Optional, List, Dict, Any
+from core.auth import verify_websocket_auth
 from domains.events.models import EventEmitPayload, CompactionPayload, EventStreamItem
 from domains.events.service import emit_event, get_active_event_window, async_compact_task_events
 
@@ -115,6 +116,10 @@ async def api_events_ws(websocket: WebSocket, project_code: str):
     """Real-Time WebSocket Event Stream for `locomo.vision` dashboard."""
     if not _SAFE_PROJECT_RE.match(project_code or ""):
         await websocket.close(code=1008)
+        return
+    authorized, reason = verify_websocket_auth(websocket)
+    if not authorized:
+        await websocket.close(code=1008, reason=reason[:120])
         return
     await websocket.accept()
     seen_order: deque[str] = deque(maxlen=500)

@@ -6,230 +6,6 @@
     "version": "12.5.0-dev"
   },
   "paths": {
-    "/voice/traces": {
-      "get": {
-        "tags": [
-          "Voice Engine"
-        ],
-        "summary": "Get Recent Voice Traces",
-        "description": "Mengambil riwayat log telemetri aktivitas suara dari PostgreSQL.",
-        "operationId": "get_recent_voice_traces_voice_traces_get",
-        "parameters": [
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "default": 20,
-              "title": "Limit"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/voice/status": {
-      "get": {
-        "tags": [
-          "Voice Engine"
-        ],
-        "summary": "Voice Status",
-        "description": "Pemeriksaan kesehatan STT (Faster-Whisper), TTS (Edge-TTS), dan Wyoming Piper.",
-        "operationId": "voice_status_voice_status_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          }
-        }
-      }
-    },
-    "/voice/greeting": {
-      "get": {
-        "tags": [
-          "Voice Engine"
-        ],
-        "summary": "Voice Greeting",
-        "description": "Mengembalikan byte audio sambutan pembuka dinamis (MP3/WAV) untuk diputar saat aplikasi boot.",
-        "operationId": "voice_greeting_voice_greeting_get",
-        "parameters": [
-          {
-            "name": "project_code",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "default": "locomo-factory",
-              "title": "Project Code"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/voice/transcribe": {
-      "post": {
-        "tags": [
-          "Voice Engine"
-        ],
-        "summary": "Voice Transcribe",
-        "description": "Transkripsi file audio (WAV/MP3) menjadi teks.",
-        "operationId": "voice_transcribe_voice_transcribe_post",
-        "requestBody": {
-          "content": {
-            "multipart/form-data": {
-              "schema": {
-                "$ref": "#/components/schemas/Body_voice_transcribe_voice_transcribe_post"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/voice/tts": {
-      "post": {
-        "tags": [
-          "Voice Engine"
-        ],
-        "summary": "Voice Tts",
-        "description": "Sintesis teks menjadi file audio streaming.",
-        "operationId": "voice_tts_voice_tts_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/TTSRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/voice/ask": {
-      "post": {
-        "tags": [
-          "Voice Engine"
-        ],
-        "summary": "Voice Ask",
-        "description": "End-to-End REST: Menerima teks pertanyaan -> LLM Kognitif berkonteks -> Menghasilkan audio jawaban.",
-        "operationId": "voice_ask_voice_ask_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AskRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/capabilities": {
       "get": {
         "tags": [
@@ -449,293 +225,6 @@
             "content": {
               "application/json": {
                 "schema": {}
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/whatsapp/status": {
-      "get": {
-        "tags": [
-          "WhatsApp Integration",
-          "WhatsApp (wacli)"
-        ],
-        "summary": "Get Auth Status",
-        "description": "Memeriksa status pairing / login WhatsApp di wacli.",
-        "operationId": "get_auth_status_whatsapp_status_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Get Auth Status Whatsapp Status Get"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/whatsapp/send": {
-      "post": {
-        "tags": [
-          "WhatsApp Integration",
-          "WhatsApp (wacli)"
-        ],
-        "summary": "Send Whatsapp Message",
-        "description": "Mengirim pesan teks ke nomor WhatsApp penerima via wacli.",
-        "operationId": "send_whatsapp_message_whatsapp_send_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/WASendRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WASendResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/whatsapp/messages": {
-      "get": {
-        "tags": [
-          "WhatsApp Integration",
-          "WhatsApp (wacli)"
-        ],
-        "summary": "List Recent Messages",
-        "description": "Mengambil daftar ringkasan pesan terkini dari store lokal wacli (metadata only).",
-        "operationId": "list_recent_messages_whatsapp_messages_get",
-        "parameters": [
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "default": 10,
-              "title": "Limit"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response List Recent Messages Whatsapp Messages Get"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/notify/inbound": {
-      "post": {
-        "tags": [
-          "Notifications",
-          "Notification Hub"
-        ],
-        "summary": "Receive Inbound Notification",
-        "description": "Menerima event notifikasi dari Windows Desktop dan mencatatnya ke DB dengan kepatuhan privasi.",
-        "operationId": "receive_inbound_notification_notify_inbound_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/InboundNotificationRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Receive Inbound Notification Notify Inbound Post"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/notify/recent": {
-      "get": {
-        "tags": [
-          "Notifications",
-          "Notification Hub"
-        ],
-        "summary": "Get Recent Notifications",
-        "description": "Mengambil daftar notifikasi terbaru dari log.",
-        "operationId": "get_recent_notifications_notify_recent_get",
-        "parameters": [
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "default": 10,
-              "title": "Limit"
-            }
-          },
-          {
-            "name": "unread_only",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "boolean",
-              "default": false,
-              "title": "Unread Only"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Get Recent Notifications Notify Recent Get"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/notify/summary": {
-      "get": {
-        "tags": [
-          "Notifications",
-          "Notification Hub"
-        ],
-        "summary": "Get Notification Summary",
-        "description": "Menghasilkan ringkasan kalimat natural untuk dibacakan oleh iBot Voice Agent.",
-        "operationId": "get_notification_summary_notify_summary_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Get Notification Summary Notify Summary Get"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/notify/read": {
-      "post": {
-        "tags": [
-          "Notifications",
-          "Notification Hub"
-        ],
-        "summary": "Mark Notifications As Read",
-        "description": "Menandai notifikasi sebagai telah diumumkan / dibaca.",
-        "operationId": "mark_notifications_as_read_notify_read_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/MarkReadRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Mark Notifications As Read Notify Read Post"
-                }
               }
             }
           },
@@ -2682,7 +2171,7 @@
           "Agents & Tasks"
         ],
         "summary": "Api Claim Next Task",
-        "description": "Atomic Queue Claim menggunakan PostgreSQL FOR UPDATE SKIP LOCKED + Fencing Token.",
+        "description": "Atomic Queue Claim (project-scoped) menggunakan PostgreSQL FOR UPDATE SKIP LOCKED + Fencing Token.",
         "operationId": "api_claim_next_task_tasks_claim_next_post",
         "requestBody": {
           "content": {
@@ -3041,7 +2530,7 @@
           "Agents & Tasks"
         ],
         "summary": "Api Release Locks",
-        "description": "Melepaskan kunci berkas yang dipegang oleh seorang agen.",
+        "description": "Melepaskan kunci berkas yang dipegang oleh seorang agen dalam proyek tertentu.",
         "operationId": "api_release_locks_locks_release_post",
         "requestBody": {
           "content": {
@@ -6307,29 +5796,6 @@
         ],
         "title": "AgentRegisterPayload"
       },
-      "AskRequest": {
-        "properties": {
-          "text": {
-            "type": "string",
-            "title": "Text"
-          },
-          "project_code": {
-            "type": "string",
-            "title": "Project Code",
-            "default": "locomo-factory"
-          },
-          "agent_id": {
-            "type": "string",
-            "title": "Agent Id",
-            "default": "locomo-voice"
-          }
-        },
-        "type": "object",
-        "required": [
-          "text"
-        ],
-        "title": "AskRequest"
-      },
       "BindingUpsertPayload": {
         "properties": {
           "project_code": {
@@ -6370,20 +5836,6 @@
           "project_code"
         ],
         "title": "BindingUpsertPayload"
-      },
-      "Body_voice_transcribe_voice_transcribe_post": {
-        "properties": {
-          "file": {
-            "type": "string",
-            "contentMediaType": "application/octet-stream",
-            "title": "File"
-          }
-        },
-        "type": "object",
-        "required": [
-          "file"
-        ],
-        "title": "Body_voice_transcribe_voice_transcribe_post"
       },
       "CompactionPayload": {
         "properties": {
@@ -6887,40 +6339,6 @@
         "type": "object",
         "title": "HTTPValidationError"
       },
-      "InboundNotificationRequest": {
-        "properties": {
-          "app_name": {
-            "type": "string",
-            "title": "App Name"
-          },
-          "title": {
-            "type": "string",
-            "title": "Title",
-            "default": ""
-          },
-          "body": {
-            "type": "string",
-            "title": "Body",
-            "default": ""
-          },
-          "timestamp": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Timestamp"
-          }
-        },
-        "type": "object",
-        "required": [
-          "app_name"
-        ],
-        "title": "InboundNotificationRequest"
-      },
       "IngestPayload": {
         "properties": {
           "library_path": {
@@ -7110,7 +6528,13 @@
         "properties": {
           "agent_id": {
             "type": "string",
+            "minLength": 1,
             "title": "Agent Id"
+          },
+          "project_code": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Project Code"
           },
           "files": {
             "anyOf": [
@@ -7129,7 +6553,8 @@
         },
         "type": "object",
         "required": [
-          "agent_id"
+          "agent_id",
+          "project_code"
         ],
         "title": "LockReleasePayload"
       },
@@ -7161,31 +6586,6 @@
           "message"
         ],
         "title": "LogPayload"
-      },
-      "MarkReadRequest": {
-        "properties": {
-          "notification_ids": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "integer"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Notification Ids"
-          },
-          "mark_all": {
-            "type": "boolean",
-            "title": "Mark All",
-            "default": false
-          }
-        },
-        "type": "object",
-        "title": "MarkReadRequest"
       },
       "MemoryArchiveRestorePayload": {
         "properties": {
@@ -7323,6 +6723,32 @@
               }
             ],
             "title": "Agent Name"
+          },
+          "memory_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Type"
+          },
+          "min_score": {
+            "type": "number",
+            "title": "Min Score",
+            "default": 0.0
+          },
+          "hybrid": {
+            "type": "boolean",
+            "title": "Hybrid",
+            "default": true
+          },
+          "recency_weight": {
+            "type": "number",
+            "title": "Recency Weight",
+            "default": 0.1
           }
         },
         "type": "object",
@@ -8435,8 +7861,7 @@
                 "type": "null"
               }
             ],
-            "title": "Project Code",
-            "default": "locomo-bridge"
+            "title": "Project Code"
           }
         },
         "type": "object",
@@ -9014,50 +8439,16 @@
         ],
         "title": "SystemAlarmCreate"
       },
-      "TTSRequest": {
-        "properties": {
-          "text": {
-            "type": "string",
-            "title": "Text"
-          },
-          "prefer_edge": {
-            "type": "boolean",
-            "title": "Prefer Edge",
-            "default": true
-          },
-          "voice_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Voice Name"
-          }
-        },
-        "type": "object",
-        "required": [
-          "text"
-        ],
-        "title": "TTSRequest"
-      },
       "TaskClaimNextPayload": {
         "properties": {
           "worker_id": {
             "type": "string",
+            "minLength": 1,
             "title": "Worker Id"
           },
           "project_code": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "string",
+            "minLength": 1,
             "title": "Project Code"
           },
           "worktree_path": {
@@ -9074,7 +8465,8 @@
         },
         "type": "object",
         "required": [
-          "worker_id"
+          "worker_id",
+          "project_code"
         ],
         "title": "TaskClaimNextPayload"
       },
@@ -9111,6 +8503,7 @@
         "properties": {
           "task_id": {
             "type": "string",
+            "minLength": 1,
             "title": "Task Id"
           },
           "status": {
@@ -9137,15 +8530,20 @@
             "title": "Result Summary"
           },
           "fencing_token": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Fencing Token"
+          },
+          "worker_id": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Fencing Token"
+            "title": "Worker Id"
           },
           "verifier_exit_code": {
             "anyOf": [
@@ -9172,7 +8570,8 @@
         },
         "type": "object",
         "required": [
-          "task_id"
+          "task_id",
+          "fencing_token"
         ],
         "title": "TaskCompletePayload"
       },
@@ -9355,23 +8754,19 @@
         "properties": {
           "task_id": {
             "type": "string",
+            "minLength": 1,
             "title": "Task Id"
           },
           "fencing_token": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "type": "integer",
+            "minimum": 1.0,
             "title": "Fencing Token"
           }
         },
         "type": "object",
         "required": [
-          "task_id"
+          "task_id",
+          "fencing_token"
         ],
         "title": "TaskHeartbeatPayload"
       },
@@ -9891,64 +9286,6 @@
           "estimated_duration_seconds"
         ],
         "title": "VersionCheckResponse"
-      },
-      "WASendRequest": {
-        "properties": {
-          "to": {
-            "type": "string",
-            "title": "To"
-          },
-          "message": {
-            "type": "string",
-            "title": "Message"
-          }
-        },
-        "type": "object",
-        "required": [
-          "to",
-          "message"
-        ],
-        "title": "WASendRequest"
-      },
-      "WASendResponse": {
-        "properties": {
-          "status": {
-            "type": "string",
-            "title": "Status"
-          },
-          "recipient": {
-            "type": "string",
-            "title": "Recipient"
-          },
-          "message_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Message Id"
-          },
-          "detail": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Detail"
-          }
-        },
-        "type": "object",
-        "required": [
-          "status",
-          "recipient"
-        ],
-        "title": "WASendResponse"
       }
     }
   }

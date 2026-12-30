@@ -267,7 +267,7 @@ MCP_MANIFEST = {
         },
         {
             "name": "claim_task",
-            "description": "Worker Agent mengklaim task yang berstatus PENDING atau STALE untuk mulai dikerjakan",
+            "description": "Worker Agent mengklaim task yang berstatus PENDING atau STALE untuk mulai dikerjakan dan mengembalikan fencing_token aktif",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -279,26 +279,31 @@ MCP_MANIFEST = {
         },
         {
             "name": "report_task_heartbeat",
-            "description": "Worker Agent mengirim heartbeat berkala saat mengeksekusi task agar tidak dianggap STALE oleh watchdog",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "task_id": {"type": "string"}
-                },
-                "required": ["task_id"]
-            }
-        },
-        {
-            "name": "complete_task",
-            "description": "Menyelesaikan status task (COMPLETED atau BLOCKED) dan mencatat ringkasan hasil ke changelog",
+            "description": "Worker Agent mengirim heartbeat berkala saat mengeksekusi task agar tidak dianggap STALE oleh watchdog (wajib fencing_token aktif dari claim_task)",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "task_id": {"type": "string"},
-                    "status": {"type": "string", "default": "COMPLETED"},
-                    "result_summary": {"type": "string"}
+                    "fencing_token": {"type": "integer", "minimum": 1, "description": "Fencing token aktif yang dikembalikan saat claim_task (anti stale worker)"}
                 },
-                "required": ["task_id"]
+                "required": ["task_id", "fencing_token"]
+            }
+        },
+        {
+            "name": "complete_task",
+            "description": "Menyelesaikan status task IN_PROGRESS (COMPLETED atau BLOCKED) dengan fencing_token aktif dan bukti verifier opsional, serta mencatat ringkasan hasil ke changelog",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "task_id": {"type": "string"},
+                    "fencing_token": {"type": "integer", "minimum": 1, "description": "Fencing token aktif yang dikembalikan saat claim_task (anti split-brain)"},
+                    "worker_id": {"type": "string", "description": "Opsional: ID worker untuk verifikasi kepemilikan task"},
+                    "status": {"type": "string", "default": "COMPLETED"},
+                    "result_summary": {"type": "string"},
+                    "verifier_exit_code": {"type": "integer", "description": "Exit code perintah verifier (wajib 0 bila task memiliki verifier_cmd)"},
+                    "verifier_output": {"type": "string", "description": "Ringkasan output verifier"}
+                },
+                "required": ["task_id", "fencing_token"]
             }
         },
         {

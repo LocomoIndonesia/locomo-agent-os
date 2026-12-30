@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any
 
 class AgentRegisterPayload(BaseModel):
@@ -28,9 +28,12 @@ class TaskClaimPayload(BaseModel):
 
 class TaskHeartbeatPayload(BaseModel):
     task_id: str
+    fencing_token: int = Field(..., ge=1)
 
 class TaskCompletePayload(BaseModel):
     task_id: str
+    fencing_token: int = Field(..., ge=1)
+    worker_id: Optional[str] = None
     status: Optional[str] = "COMPLETED"
     result_summary: Optional[str] = None
 
@@ -48,4 +51,5 @@ class LockAcquirePayload(BaseModel):
 
 class LockReleasePayload(BaseModel):
     agent_id: str
+    project_code: str = Field(..., min_length=1)
     files: Optional[List[str]] = None
