@@ -11,10 +11,13 @@ core/auth.py — Fail-Closed API Key Guard (v12.5 Stage 1 Hardening)
   atau query param `?token=<key>` (khusus WebSocket browser).
 """
 import hmac
+import logging
 import os
 from typing import Mapping, Optional, Tuple
 from fastapi import Request, WebSocket
 from fastapi.responses import JSONResponse
+
+logger = logging.getLogger(__name__)
 
 _PUBLIC_PATHS = {"/health", "/docs", "/redoc", "/openapi.json"}
 _TRUTHY = {"1", "true", "yes", "on"}
@@ -58,17 +61,57 @@ def verify_api_key(provided: Optional[str]) -> bool:
     return hmac.compare_digest(provided.strip(), configured_key)
 
 
+def resolve_request_principal(provided: str):
+    """Resolve `lcm_*` principal token from Stage 3 tables, or legacy shared key."""
+    if not provided:
+        return None
+    if provided.strip().startswith("lcm_"):
+        try:
+            from core.principals import resolve_principal_by_token
+            return resolve_principal_by_token(provided)
+        except Exception as exc:
+            logger.warning("Principal token lookup failed closed: %s", exc)
+            return None
+    if verify_api_key(provided):
+        return {
+            "principal_id": None,
+            "principal_code": "service:legacy_api_key",
+            "principal_type": "service",
+            "trust_level": 3,
+            "memberships": {"*": "admin"},
+            "policy_bindings": [],
+            "auth_method": "shared_api_key",
+        }
+    return None
+
+
+def _attach_principal(target, principal) -> None:
+    if hasattr(target, "state"):
+        target.state.principal = principal
+
+
 def verify_websocket_auth(websocket: WebSocket) -> Tuple[bool, str]:
     """Validate WebSocket auth before websocket.accept()."""
-    if not get_configured_api_key() and not is_strict_auth_mode():
-        return True, ""
-    if is_strict_auth_mode() and not get_configured_api_key():
-        return False, "Server misconfigured: COGNITIVE_API_KEY missing in strict mode"
     provided = extract_token_from_headers(websocket.headers)
     if not provided:
         provided = (websocket.query_params.get("token") or "").strip()
-    if verify_api_key(provided):
+
+    configured_key = get_configured_api_key()
+    if provided and configured_key and verify_api_key(provided):
+        _attach_principal(websocket, resolve_request_principal(provided))
         return True, ""
+
+    if provided and provided.startswith("lcm_"):
+        principal = resolve_request_principal(provided)
+        if principal:
+            _attach_principal(websocket, principal)
+            return True, ""
+        return False, "Unauthorized: invalid, expired, or revoked principal token"
+
+    if not configured_key and not is_strict_auth_mode():
+        return True, ""
+    if is_strict_auth_mode() and not configured_key:
+        return False, "Server misconfigured: COGNITIVE_API_KEY missing in strict mode"
     return False, "Unauthorized: invalid or missing COGNITIVE_API_KEY"
 
 
@@ -76,7 +119,25 @@ async def optional_api_key_middleware(request: Request, call_next):
     if request.url.path in _PUBLIC_PATHS:
         return await call_next(request)
 
+    provided = extract_token_from_headers(request.headers)
     configured_key = get_configured_api_key()
+
+    # Fast path: matches configured COGNITIVE_API_KEY (even if prefixed with `lcm_`)
+    if provided and configured_key and verify_api_key(provided):
+        _attach_principal(request, resolve_request_principal(provided))
+        return await call_next(request)
+
+    # Stage 3: Principal token (`lcm_*`) always verified cryptographically against DB
+    if provided and provided.startswith("lcm_"):
+        principal = resolve_request_principal(provided)
+        if not principal:
+            return JSONResponse(
+                status_code=401,
+                content={"status": "error", "detail": "Unauthorized: invalid, expired, or revoked principal token"},
+            )
+        _attach_principal(request, principal)
+        return await call_next(request)
+
     if not configured_key:
         if is_strict_auth_mode():
             return JSONResponse(
@@ -85,11 +146,7 @@ async def optional_api_key_middleware(request: Request, call_next):
             )
         return await call_next(request)
 
-    provided = extract_token_from_headers(request.headers)
-    if not verify_api_key(provided):
-        return JSONResponse(
-            status_code=401,
-            content={"status": "error", "detail": "Unauthorized: invalid or missing COGNITIVE_API_KEY"},
-        )
-
-    return await call_next(request)
+    return JSONResponse(
+        status_code=401,
+        content={"status": "error", "detail": "Unauthorized: invalid or missing COGNITIVE_API_KEY"},
+    )
