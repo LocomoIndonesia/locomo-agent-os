@@ -138,10 +138,61 @@ class TaskCompletePayload(BaseModel):
     worker_id: Optional[str] = None
     verifier_exit_code: Optional[int] = None
     verifier_output: Optional[str] = None
+    changed_files: Optional[List[str]] = None
+    writable_paths: Optional[List[str]] = None
+
+
+def _run_verifier_gate_packs(
+    project_code: str,
+    workspace_path: Optional[str],
+    changed_files: Optional[List[str]],
+    writable_paths: Optional[List[str]],
+) -> Dict[str, Any]:
+    """Run pure, non-shell VerifierGatePack checks (diff_scope + static_rule)."""
+    from pathlib import Path
+    from kernel.packs import load_all_packs, check_diff_scope, check_static_rules
+
+    ws = Path(workspace_path) if workspace_path else None
+    ws_visible = bool(ws and ws.is_dir())
+    packs = load_all_packs(
+        project_code=project_code,
+        locomo_home=settings.LOCOMO_HOME,
+        workspace_path=str(ws) if ws_visible else None,
+    )
+    gates = [g for vp in packs.get("verifiers") or [] for g in vp.gates]
+    blocking_failures: List[Dict[str, Any]] = []
+    warnings: List[Dict[str, Any]] = []
+
+    if changed_files and writable_paths:
+        scope_res = check_diff_scope(changed_files, writable_paths)
+        if not scope_res["passed"]:
+            diff_blocking = any(g.blocking for g in gates if g.type == "envelope_check") or True
+            item = {
+                "gate_id": "diff_scope",
+                "passed": False,
+                "blocking": diff_blocking,
+                "violations": scope_res["violations"],
+            }
+            (blocking_failures if diff_blocking else warnings).append(item)
+
+    static_status = "skipped_host_only"
+    if ws_visible and ws is not None:
+        static_status = "executed"
+        for finding in check_static_rules(ws, gates):
+            if not finding["passed"]:
+                (blocking_failures if finding["blocking"] else warnings).append(finding)
+
+    return {
+        "passed": len(blocking_failures) == 0,
+        "static_rules_status": static_status,
+        "blocking_failures": blocking_failures,
+        "warnings": warnings,
+    }
 
 
 @router.post("/tasks/create")
-def api_create_task(data: TaskCreatePayload):
+def api_create_task(data: TaskCreatePayload, request: Request = None):
+    _policy_check(request, "tasks.create", "tasks.create", data.project_code)
     conn = get_db_connection()
     cur = conn.cursor()
 
@@ -299,9 +350,23 @@ def api_claim_next_task(data: TaskClaimNextPayload, request: Request = None):
 
 
 @router.post("/tasks/claim")
-def api_claim_task(data: TaskClaimPayload):
+def api_claim_task(data: TaskClaimPayload, request: Request = None):
     conn = get_db_connection()
     cur = conn.cursor()
+    cur.execute("SELECT project_code FROM task_registry WHERE task_id = %s;", (data.task_id,))
+    task_meta = cur.fetchone()
+    if not task_meta:
+        conn.commit()
+        cur.close()
+        conn.close()
+        raise HTTPException(status_code=404, detail="Task tidak ditemukan.")
+    try:
+        _policy_check(request, "tasks.claim", "tasks.claim", task_meta[0])
+    except Exception:
+        conn.rollback()
+        cur.close()
+        conn.close()
+        raise
     cur.execute("""
         UPDATE task_registry
         SET status = 'IN_PROGRESS',
@@ -390,7 +455,7 @@ def api_report_heartbeat(data: TaskHeartbeatPayload, request: Request = None):
 
 
 @router.post("/tasks/recover")
-def api_recover_task(data: TaskRecoverPayload):
+def api_recover_task(data: TaskRecoverPayload, request: Request = None):
     """Agent Substitution: memindahkan task yang worker-nya crash/hang kembali ke STALE tanpa menghapus state task."""
     conn = get_db_connection()
     cur = conn.cursor()
@@ -408,6 +473,13 @@ def api_recover_task(data: TaskRecoverPayload):
         raise HTTPException(status_code=404, detail="Task tidak sedang IN_PROGRESS.")
 
     task_id, p_code, cur_token, retries, attempt_id = t
+    try:
+        _policy_check(request, "tasks.recover", "tasks.recover", p_code)
+    except Exception:
+        conn.rollback()
+        cur.close()
+        conn.close()
+        raise
     new_retries = (retries or 0) + 1
     new_status = "BLOCKED" if new_retries >= 3 else "STALE"
 
@@ -530,6 +602,44 @@ def api_complete_task(data: TaskCompletePayload, request: Request = None):
                 detail=f"Verifier Gate gagal: status COMPLETED ditolak (verifier_exit_code={data.verifier_exit_code}, wajib 0)."
             )
 
+    # 2b. Declarative VerifierGatePack Check (diff_scope + static_rule, non-shell)
+    verifier_pack_report = None
+    if target_status == "COMPLETED" and p_code:
+        try:
+            cur.execute("SELECT wsl_path FROM os_projects WHERE project_code = %s LIMIT 1;", (p_code,))
+            proj_row = cur.fetchone()
+            ws_path = proj_row[0] if proj_row else None
+        except Exception:
+            ws_path = None
+        verifier_pack_report = _run_verifier_gate_packs(
+            project_code=p_code,
+            workspace_path=ws_path,
+            changed_files=data.changed_files,
+            writable_paths=data.writable_paths,
+        )
+        if not verifier_pack_report["passed"]:
+            conn.commit()
+            cur.close()
+            conn.close()
+            if _decision.permit_id:
+                finalize_permit(
+                    _decision.permit_id,
+                    "rejected",
+                    evidence={
+                        "task_id": str(data.task_id),
+                        "reason": "verifier_pack_gate_failed",
+                        "blocking_failures": verifier_pack_report["blocking_failures"],
+                    },
+                )
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "verifier_pack_gate_failed",
+                    "blocking_failures": verifier_pack_report["blocking_failures"],
+                    "warnings": verifier_pack_report["warnings"],
+                },
+            )
+
     cur.execute("""
         UPDATE task_registry
         SET status = %s,
@@ -561,6 +671,7 @@ def api_complete_task(data: TaskCompletePayload, request: Request = None):
                 "task_id": str(row[0]),
                 "status": target_status,
                 "verifier_exit_code": data.verifier_exit_code,
+                "verifier_warnings": (verifier_pack_report or {}).get("warnings") or [],
             },
         )
 

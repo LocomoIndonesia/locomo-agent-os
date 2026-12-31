@@ -13,6 +13,7 @@ from typing import Optional, List, Dict, Any
 from core.auth import verify_websocket_auth
 from domains.events.models import EventEmitPayload, CompactionPayload, EventStreamItem
 from domains.events.service import emit_event, get_active_event_window, async_compact_task_events
+from kernel.policy import PolicyRequest, evaluate_pre_execution
 
 _SAFE_PROJECT_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$")
 
@@ -24,11 +25,30 @@ def _validate_project_code(code: str) -> str:
 
 router = APIRouter(prefix="/events", tags=["Event Bus & Live Stream Context"])
 
-def _resolve_agent(request: Request, agent_name: Optional[str] = None) -> str:
-    return agent_name or request.headers.get("X-Agent-Name") or "system"
+def _resolve_agent(request: Optional[Request], agent_name: Optional[str] = None) -> str:
+    if agent_name:
+        return agent_name
+    if request is not None:
+        return request.headers.get("X-Agent-Name") or "system"
+    return "system"
+
+
+def _policy_check(request: Optional[Request], operation: str, capability: str, project_code: Optional[str], explicit_actor: Optional[str] = None):
+    principal = getattr(getattr(request, "state", None), "principal", None)
+    return evaluate_pre_execution(
+        PolicyRequest(
+            operation=operation,
+            capability=capability,
+            project_code=project_code,
+            principal=principal,
+            actor_attribution=_resolve_agent(request, explicit_actor),
+        )
+    )
+
 
 @router.post("/emit", summary="Emit Telemetry Event to Live Stream Context")
 def api_emit_event(data: EventEmitPayload, request: Request):
+    _policy_check(request, "events.emit", "events.emit", data.project_code, data.source_agent)
     agent = _resolve_agent(request, data.source_agent)
     res = emit_event(
         project_code=data.project_code,
@@ -51,7 +71,8 @@ def api_get_event_stream(project_code: str, limit: int = 20, task_id: Optional[s
     }
 
 @router.post("/compact", summary="Trigger Episodic Compaction for Task / Project")
-def api_compact_events(data: CompactionPayload, background_tasks: BackgroundTasks):
+def api_compact_events(data: CompactionPayload, background_tasks: BackgroundTasks, request: Request = None):
+    _policy_check(request, "events.compact", "events.emit", data.project_code)
     # Run in background to prevent blocking
     background_tasks.add_task(
         async_compact_task_events,

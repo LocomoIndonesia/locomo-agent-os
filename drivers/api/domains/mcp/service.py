@@ -198,6 +198,16 @@ def install_mcp(app, api):
             }
         elif api.get("is_federated_tool_name") and api["is_federated_tool_name"](name):
             caller_for_fed = _resolve_mcp_agent_name()
+            from kernel.policy import PolicyRequest, evaluate_pre_execution
+            evaluate_pre_execution(
+                PolicyRequest(
+                    operation="registry.invoke",
+                    capability="registry.invoke",
+                    project_code=args.get("project_code"),
+                    principal=_request_principal.get(),
+                    actor_attribution=caller_for_fed,
+                )
+            )
             fn, positional, kwargs = api["invoke_federated_tool"], [], {
                 "qualified_tool": name,
                 "arguments": args,

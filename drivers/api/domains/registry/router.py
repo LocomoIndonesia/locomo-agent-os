@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 
 from core.audit_chain import list_audit_events, verify_audit_chain
 from core.policy import PolicyViolation
+from kernel.policy import PolicyRequest, evaluate_pre_execution
 from domains.registry.federation import invoke_federated_tool
 from domains.registry.models import (
     BindingUpsertPayload,
@@ -42,6 +43,19 @@ def _actor(request: Optional[Request], explicit: Optional[str] = None) -> str:
     return "mcp-client"
 
 
+def _policy_check(request: Optional[Request], operation: str, capability: str, project_code: Optional[str], explicit_actor: Optional[str] = None):
+    principal = getattr(getattr(request, "state", None), "principal", None)
+    return evaluate_pre_execution(
+        PolicyRequest(
+            operation=operation,
+            capability=capability,
+            project_code=project_code,
+            principal=principal,
+            actor_attribution=_actor(request, explicit_actor),
+        )
+    )
+
+
 @router.get("/services")
 def api_list_services(
     service_kind: Optional[str] = Query(default=None),
@@ -53,6 +67,7 @@ def api_list_services(
 
 @router.post("/services")
 def api_register_service(data: ServiceRegisterPayload, request: Request):
+    _policy_check(request, "registry.register", "system.admin", None)
     try:
         svc = register_service(data.model_dump(), actor=_actor(request))
         return {"status": "success", "service": svc}
@@ -76,6 +91,7 @@ def api_get_service(slug: str):
 
 @router.put("/services/{slug}")
 def api_update_service(slug: str, data: ServiceUpdatePayload, request: Request):
+    _policy_check(request, "registry.update", "system.admin", None)
     try:
         updated = update_service(slug, data.model_dump(exclude_unset=True), actor=_actor(request))
     except PolicyViolation as pv:
@@ -87,6 +103,7 @@ def api_update_service(slug: str, data: ServiceUpdatePayload, request: Request):
 
 @router.delete("/services/{slug}")
 def api_delete_service(slug: str, request: Request):
+    _policy_check(request, "registry.delete", "system.admin", None)
     if not delete_service(slug, actor=_actor(request)):
         raise HTTPException(status_code=404, detail="Service tidak ditemukan.")
     return {"status": "success", "deleted": slug}
@@ -107,6 +124,7 @@ def api_sync_service(slug: str, request: Request):
 
 @router.post("/services/{slug}/approve")
 def api_approve_service(slug: str, data: ServiceApprovePayload, request: Request):
+    _policy_check(request, "registry.approve", "system.admin", None)
     updated = approve_service(
         slug,
         approve_pending_schema=data.approve_pending_schema,
@@ -129,6 +147,7 @@ def api_probe_service_health(slug: str):
 
 @router.post("/services/{slug}/bindings")
 def api_upsert_binding(slug: str, data: BindingUpsertPayload, request: Request):
+    _policy_check(request, "registry.binding_upsert", "system.admin", None)
     try:
         binding = upsert_binding(slug, data.model_dump(), actor=_actor(request))
         return {"status": "success", "binding": binding}
@@ -160,6 +179,7 @@ def api_discover_tools(data: ToolDiscoverPayload):
 
 @router.post("/tools/invoke")
 def api_invoke_tool(data: ToolInvokePayload, request: Request):
+    _policy_check(request, "registry.invoke", "registry.invoke", data.project_code, data.agent_name)
     return invoke_federated_tool(
         qualified_tool=data.qualified_tool,
         arguments=data.arguments,

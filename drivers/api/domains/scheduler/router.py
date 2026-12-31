@@ -18,12 +18,26 @@ from domains.scheduler.engine import (
     toggle_job,
 )
 from domains.scheduler.models import ScheduledJobCreatePayload, TriggerEventMatchPayload
+from kernel.policy import PolicyRequest, evaluate_pre_execution
 
 router = APIRouter(prefix="/scheduler", tags=["OS Job Scheduler"])
 
 
 def _actor(request: Request) -> str:
     return request.headers.get("X-Agent-Name") or "api-client"
+
+
+def _policy_check(request: Optional[Request], operation: str, capability: str, project_code: Optional[str]):
+    principal = getattr(getattr(request, "state", None), "principal", None)
+    return evaluate_pre_execution(
+        PolicyRequest(
+            operation=operation,
+            capability=capability,
+            project_code=project_code,
+            principal=principal,
+            actor_attribution=_actor(request) if request is not None else "api-client",
+        )
+    )
 
 
 @router.get("/status")
@@ -46,6 +60,7 @@ def api_list_jobs(
 
 @router.post("/jobs")
 def api_create_job(data: ScheduledJobCreatePayload, request: Request):
+    _policy_check(request, "scheduler.create", "scheduler.manage", data.project_code)
     try:
         job = create_job(data.model_dump(), actor=_actor(request))
         return {"status": "success", "job": job}
@@ -67,6 +82,10 @@ def api_get_job(job_key: str):
 
 @router.post("/jobs/{job_key}/run")
 def api_run_job_now(job_key: str, request: Request):
+    existing = get_job_by_key(job_key)
+    if not existing:
+        raise HTTPException(status_code=404, detail=f"Job '{job_key}' tidak ditemukan.")
+    _policy_check(request, "scheduler.run", "scheduler.manage", existing.get("project_code"))
     try:
         return execute_job_now(job_key, actor=_actor(request))
     except KeyError as exc:
@@ -75,6 +94,10 @@ def api_run_job_now(job_key: str, request: Request):
 
 @router.post("/jobs/{job_key}/toggle")
 def api_toggle_job(job_key: str, request: Request):
+    existing = get_job_by_key(job_key)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Job tidak ditemukan.")
+    _policy_check(request, "scheduler.toggle", "scheduler.manage", existing.get("project_code"))
     job = toggle_job(job_key, actor=_actor(request))
     if not job:
         raise HTTPException(status_code=404, detail="Job tidak ditemukan.")
@@ -83,6 +106,10 @@ def api_toggle_job(job_key: str, request: Request):
 
 @router.delete("/jobs/{job_key}")
 def api_delete_job(job_key: str, request: Request):
+    existing = get_job_by_key(job_key)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Job tidak ditemukan.")
+    _policy_check(request, "scheduler.delete", "scheduler.manage", existing.get("project_code"))
     if not delete_job(job_key, actor=_actor(request)):
         raise HTTPException(status_code=404, detail="Job tidak ditemukan.")
     return {"status": "success", "deleted": job_key}
