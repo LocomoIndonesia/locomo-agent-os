@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import re
+from types import SimpleNamespace
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from mcp import types
@@ -44,6 +45,9 @@ _request_identity: contextvars.ContextVar[dict] = contextvars.ContextVar(
 )
 _request_profile: contextvars.ContextVar[str] = contextvars.ContextVar(
     "locomo_mcp_profile", default="full"
+)
+_request_principal: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
+    "locomo_mcp_request_principal", default=None
 )
 
 # Q6: Lean MCP tool profiles (default without ?profile= remains 'full' for 1-2 minor releases)
@@ -219,12 +223,14 @@ def install_mcp(app, api):
                     positional[0].agent_name = caller_agent
             except Exception as _exc:
                 logger.debug("ignored %s", _exc)
-        # MCP transport has no FastAPI Request object — inject None for
-        # domain functions that declare `request: Request` (REST injects it).
-        # _resolve_agent_name(request=None, explicit) safely falls back to payload.agent_name.
+        # Propagate verified principal & identity headers into domain handlers
+        # (never pass request=None, which drops principal under LOCOMO_POLICY_MODE=enforce).
         try:
             if "request" in inspect.signature(fn).parameters and "request" not in kwargs:
-                kwargs["request"] = None
+                kwargs["request"] = SimpleNamespace(
+                    headers=_request_identity.get() or {},
+                    state=SimpleNamespace(principal=_request_principal.get()),
+                )
         except (ValueError, TypeError) as _exc:
             logger.debug("ignored %s", _exc)
         import time as _time
@@ -252,16 +258,26 @@ def install_mcp(app, api):
                 with _db_conn(register=False) as _conn:
                     _cur = _conn.cursor()
                     try:
+                        _raw_env = str(_settings.LOCOMO_ENV or "dev").strip().lower()
+                        _env_target = "dev" if _raw_env.startswith("dev") else ("live" if _raw_env in ("prod", "production", "live") else _raw_env[:10])
+                        _mcp_tool_name = f"MCP:{name}"[:100]
+                        _cur.execute("""
+                            INSERT INTO os_tools_registry (tool_name, category, description, tier_preference, last_used_at, usage_count, is_active)
+                            VALUES (%s, 'mcp_tool', %s, 1, CURRENT_TIMESTAMP, 1, TRUE)
+                            ON CONFLICT (tool_name) DO UPDATE
+                            SET last_used_at = CURRENT_TIMESTAMP,
+                                usage_count  = os_tools_registry.usage_count + 1;
+                        """, (_mcp_tool_name, f"Locomo MCP tool: {name}"))
                         _cur.execute("""
                             INSERT INTO tool_usage_log
                                 (project_code, tool_name, agent_id, args_summary, exit_code, duration_ms, success, env_target, used_at)
                             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP);
-                        """, (p_code, f"MCP:{name}", _agent, _args_sum, 0 if _call_success else 1, _dur_ms, _call_success, _settings.LOCOMO_ENV))
+                        """, (p_code, _mcp_tool_name, _agent, _args_sum, 0 if _call_success else 1, _dur_ms, _call_success, _env_target))
                         _conn.commit()
                     finally:
                         _cur.close()
             except Exception as _exc:
-                logger.debug("ignored %s", _exc)
+                logger.warning("tool_usage_log insert failed for MCP:%s: %s", name, _exc)
 
         # Autonomic Nervous System: Emit Event to Live Stream Context (zero cross-project bleed)
         try:
@@ -387,6 +403,7 @@ def install_mcp(app, api):
             # Scope headers are list[tuple[bytes, bytes]]; store lowercase decoded map.
             token = None
             prof_token = None
+            principal_token = None
             try:
                 if scope.get("type") == "http":
                     raw = scope.get("headers") or []
@@ -406,12 +423,25 @@ def install_mcp(app, api):
                         "x-agent-name": headers.get("x-agent-name", ""),
                         "x-agent-id": headers.get("x-agent-id", ""),
                     })
+                    state_dict = scope.get("state") or {}
+                    principal = state_dict.get("principal")
+                    if principal is None:
+                        try:
+                            from core.auth import extract_token_from_headers, resolve_request_principal
+                            provided = extract_token_from_headers(headers)
+                            if provided:
+                                principal = resolve_request_principal(provided)
+                        except Exception as _exc:
+                            logger.warning("MCP principal resolution failed closed: %s", _exc)
+                    principal_token = _request_principal.set(principal)
                 await manager.handle_request(scope, receive, send)
             finally:
                 if token is not None:
                     _request_identity.reset(token)
                 if prof_token is not None:
                     _request_profile.reset(prof_token)
+                if principal_token is not None:
+                    _request_principal.reset(principal_token)
 
     app.router.lifespan_context = lifespan
     # An ASGI Route preserves /mcp exactly, without a trailing-slash redirect.

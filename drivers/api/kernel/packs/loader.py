@@ -23,7 +23,7 @@ def default_pack_dirs(
         if env_home:
             dirs.append(Path(env_home) / "packs")
     if workspace_path:
-        dirs.append(Path(workspace_path) / ".locomo" / "packs")
+        dirs.append(Path(workspace_path) / ".agents" / "locomo" / "packs")
     return dirs
 
 

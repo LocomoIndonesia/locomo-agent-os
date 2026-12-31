@@ -166,6 +166,8 @@ def api_log_tool_usage(data: ToolLogPayload, request: Request):
     safe_args = scrub_dlp_text(data.args_summary) if data.args_summary else data.args_summary
     conn = get_db_connection(register=False)
     cur = conn.cursor()
+    raw_env = str(data.env_target or "dev").strip().lower()
+    env_target = "dev" if raw_env.startswith("dev") else ("live" if raw_env in ("prod", "production", "live") else raw_env[:10])
     cur.execute("""
         INSERT INTO tool_usage_log
             (project_code, tool_name, agent_id, session_id, command_used, args_summary, exit_code, duration_ms, success, env_target, used_at)
@@ -174,7 +176,7 @@ def api_log_tool_usage(data: ToolLogPayload, request: Request):
     """, (
         data.project_code, data.tool_name, agent_name, data.session_id,
         safe_cmd, safe_args, data.exit_code, data.duration_ms,
-        data.success, data.env_target or "dev"
+        data.success, env_target
     ))
     row = cur.fetchone()
     conn.commit()
@@ -188,5 +190,15 @@ def api_log_tool_usage(data: ToolLogPayload, request: Request):
 
 
 @router.get("/mcp/manifest")
-def get_mcp_manifest():
-    return MCP_MANIFEST
+def get_mcp_manifest(profile: str = "full"):
+    from domains.mcp.service import filter_tools_for_profile
+
+    norm_profile = (profile or "full").strip().lower()
+    if norm_profile not in ("core", "orchestrator", "full"):
+        norm_profile = "full"
+    if norm_profile == "full":
+        return MCP_MANIFEST
+    filtered = dict(MCP_MANIFEST)
+    filtered["profile"] = norm_profile
+    filtered["tools"] = filter_tools_for_profile(MCP_MANIFEST.get("tools") or [], norm_profile)
+    return filtered

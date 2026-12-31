@@ -58,21 +58,44 @@ def get_gateway_url():
 GATEWAY_URL = get_gateway_url()
 
 
+def _read_key_from_env_file(env_file: str) -> str:
+    if not env_file or not os.path.isfile(env_file):
+        return ""
+    try:
+        with open(env_file, "r", encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                s = line.strip()
+                if s.startswith("COGNITIVE_API_KEY="):
+                    val = s.split("=", 1)[1].strip().strip(chr(34)).strip(chr(39))
+                    if val:
+                        return val
+    except OSError:
+        pass
+    return ""
+
+
 def _resolve_bearer_token() -> str:
     for var in ("LOCOMO_PRINCIPAL_TOKEN", "COGNITIVE_API_KEY", "LOCOMO_API_KEY"):
         val = os.getenv(var, "").strip()
         if val:
             return val
-    env_file = os.path.expanduser(os.getenv("LOCOMO_ENV_FILE", "~/.locomo.agent/drivers/.env"))
-    if os.path.isfile(env_file):
-        try:
-            with open(env_file, "r", encoding="utf-8", errors="ignore") as f:
-                for line in f:
-                    s = line.strip()
-                    if s.startswith("COGNITIVE_API_KEY="):
-                        return s.split("=", 1)[1].strip().strip(chr(34)).strip(chr(39))
-        except OSError:
-            pass
+    candidates = [os.path.expanduser(os.getenv("LOCOMO_ENV_FILE", "~/.locomo.agent/drivers/.env"))]
+    # On Windows Mirror Bridge, read SSoT drivers/.env over WSL2 UNC path (zero duplicate secrets on Windows)
+    if os.name == "nt":
+        bridge_path = os.path.expanduser("~/.locomo.agent/mirror-bridge.json")
+        if os.path.isfile(bridge_path):
+            try:
+                with open(bridge_path, "r", encoding="utf-8", errors="ignore") as f:
+                    meta = json.load(f)
+                unc_root = str(meta.get("unc_path") or "").strip().rstrip("\\/")
+                if unc_root:
+                    candidates.append(unc_root + "\\drivers\\.env")
+            except Exception:
+                pass
+    for env_file in candidates:
+        tok = _read_key_from_env_file(env_file)
+        if tok:
+            return tok
     return ""
 
 
