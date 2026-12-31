@@ -66,10 +66,14 @@ class MemoryStore(BaseModel):
     agent_name:   Optional[str] = None
 
 class MemoryQuery(BaseModel):
-    project_code: str
-    query:        str
-    top_k:        int = 3
-    agent_name:   Optional[str] = None
+    project_code:   str
+    query:          str
+    top_k:          int = 3
+    hybrid:         bool = True
+    memory_type:    Optional[str] = None
+    min_score:      float = 0.0
+    recency_weight: float = 0.1
+    agent_name:     Optional[str] = None
 
 class MemoryBackfillStartPayload(BaseModel):
     project_code: Optional[str] = None
