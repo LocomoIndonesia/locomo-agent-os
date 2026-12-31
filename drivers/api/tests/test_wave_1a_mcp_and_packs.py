@@ -70,6 +70,17 @@ class Wave1AMcpAndPacksTestCase(unittest.TestCase):
         self.assertNotIn('kwargs["request"] = None', src)
         self.assertIn('logger.warning("tool_usage_log insert failed', src)
 
+    def test_resolve_request_principal_accepts_lcm_prefixed_configured_api_key(self) -> None:
+        import os
+        from unittest.mock import patch
+        from core.auth import resolve_request_principal
+
+        with patch.dict(os.environ, {"COGNITIVE_API_KEY": "lcm_live_configured_test_key"}, clear=False):
+            p = resolve_request_principal("lcm_live_configured_test_key")
+            self.assertIsNotNone(p)
+            self.assertEqual(p["auth_method"], "shared_api_key")
+            self.assertEqual(p["memberships"], {"*": "admin"})
+
 
 if __name__ == "__main__":
     unittest.main()

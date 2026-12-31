@@ -62,9 +62,20 @@ def verify_api_key(provided: Optional[str]) -> bool:
 
 
 def resolve_request_principal(provided: str):
-    """Resolve `lcm_*` principal token from Stage 3 tables, or legacy shared key."""
+    """Resolve configured COGNITIVE_API_KEY (even if prefixed with `lcm_`) or Stage 3 `lcm_*` DB principal token."""
     if not provided:
         return None
+    configured_key = get_configured_api_key()
+    if configured_key and verify_api_key(provided):
+        return {
+            "principal_id": None,
+            "principal_code": "service:legacy_api_key",
+            "principal_type": "service",
+            "trust_level": 3,
+            "memberships": {"*": "admin"},
+            "policy_bindings": [],
+            "auth_method": "shared_api_key",
+        }
     if provided.strip().startswith("lcm_"):
         try:
             from core.principals import resolve_principal_by_token
