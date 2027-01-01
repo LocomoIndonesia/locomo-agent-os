@@ -449,23 +449,67 @@ class MigrationOrchestrator:
         return {"cortex_path": str(canonical_path), "version": "12.0"}
     
     def _step_update_locomo(self, context: MigrationContext) -> Dict:
-        """Step 3: Update .locomo pointer to v12 gateway URLs"""
+        """Step 3: Update .locomo pointer to current gateway URLs, version & hierarchy."""
         locomo_path = context.workspace_path / ".locomo"
-        
+
         if locomo_path.exists():
             with open(locomo_path, "r", encoding="utf-8") as f:
                 data = json.load(f)
         else:
             data = {"project_code": context.project_code}
-        
+
+        # Best-effort hydrate hierarchy metadata from os_projects (never clobber custom values)
+        try:
+            conn = get_db_connection(register=False)
+            try:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        SELECT project_name, COALESCE(project_role, 'standalone'),
+                               parent_project_code, workspace_root, context_boundary
+                        FROM os_projects
+                        WHERE project_code = %s;
+                        """,
+                        (context.project_code,),
+                    )
+                    row = cur.fetchone()
+                if row:
+                    data.setdefault("project_name", row[0])
+                    data["project_role"] = row[1] or "standalone"
+                    data["parent_project_code"] = row[2]
+                    data["workspace_root"] = row[3]
+                    if not isinstance(data.get("context_boundary"), dict):
+                        data["context_boundary"] = row[4] if isinstance(row[4], dict) and row[4] else {
+                            "cross_project_read": False,
+                            "cross_project_write": False,
+                        }
+            finally:
+                conn.close()
+        except Exception as _exc:
+            logger.debug("hierarchy hydrate skipped in _step_update_locomo: %s", _exc)
+
+        data.setdefault("project_role", "standalone")
+        data.setdefault("parent_project_code", None)
+        data.setdefault("workspace_root", None)
+        if not isinstance(data.get("context_boundary"), dict):
+            data["context_boundary"] = {"cross_project_read": False, "cross_project_write": False}
+
         data["gateway_url"] = settings.GATEWAY_URL
         data["ws_url"] = f"{settings.GATEWAY_WS_URL}/events/ws/{context.project_code}"
+        data["os_version"] = settings.GATEWAY_VERSION
+        data["bootstrap_version"] = settings.GATEWAY_VERSION
         data["last_updated"] = datetime.now().isoformat()
-        
+
         with open(locomo_path, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2, ensure_ascii=False)
-        
-        return {"locomo_path": str(locomo_path), "gateway_url": data["gateway_url"]}
+            f.write("\n")
+
+        return {
+            "locomo_path": str(locomo_path),
+            "gateway_url": data["gateway_url"],
+            "project_role": data.get("project_role"),
+            "parent_project_code": data.get("parent_project_code"),
+        }
     
     def _step_rewrite_v12(self, context: MigrationContext) -> Dict:
         """Step 4: Rewrite AGENTS.md to v12 Zero-Touch Auto-Boot standard"""
