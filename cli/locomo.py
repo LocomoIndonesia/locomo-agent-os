@@ -245,8 +245,9 @@ def sync_project_pointer_and_bootstrap(
     wsl_path: str,
     windows_path: str,
     gateway_version: str,
+    hierarchy: dict | None = None,
 ) -> dict:
-    """Update `.locomo` and `AGENTS.md` marker ONLY when version differs (zero clobber)."""
+    """Update `.locomo` and `AGENTS.md` marker ONLY when version or hierarchy differs (zero clobber)."""
     pointer_path = os.path.join(target_path, ".locomo")
     pointer_data = {}
     if os.path.exists(pointer_path):
@@ -259,11 +260,23 @@ def sync_project_pointer_and_bootstrap(
             pointer_data = {}
 
     pointer_updated = False
+    hierarchy_changed = False
+    if isinstance(hierarchy, dict):
+        for k in ("project_role", "parent_project_code", "workspace_root"):
+            val = hierarchy.get(k)
+            if val is not None and pointer_data.get(k) != val:
+                pointer_data[k] = val
+                hierarchy_changed = True
+            elif k == "parent_project_code" and val is None and k in pointer_data and pointer_data[k] is not None:
+                pointer_data[k] = None
+                hierarchy_changed = True
+
     current_ver = str(pointer_data.get("os_version") or "").strip()
     if (
         not os.path.exists(pointer_path)
         or current_ver != gateway_version
         or pointer_data.get("bootstrap_version") != gateway_version
+        or hierarchy_changed
     ):
         # Preserve all existing custom keys (e.g., context_boundary)
         pointer_data.setdefault("project_code", project_code)
@@ -304,6 +317,48 @@ def sync_project_pointer_and_bootstrap(
     }
 
 
+DEFAULT_CONTEXT_BOUNDARY = {
+    "cross_project_read": False,
+    "cross_project_write": False,
+}
+
+
+def build_default_locomo_pointer(
+    *,
+    project_code: str,
+    project_name: str,
+    wsl_path: str,
+    windows_path: str,
+    gateway_version: str,
+    project_role: str | None = None,
+    parent_project_code: str | None = None,
+    workspace_root: str | None = None,
+    context_boundary: dict | None = None,
+    existing: dict | None = None,
+) -> dict:
+    """Build canonical `.locomo` JSON aligned with `os_projects` & `locomo-skill-dev`."""
+    data = dict(existing) if isinstance(existing, dict) else {}
+    inferred_role = project_role or data.get("project_role") or ("subproject" if parent_project_code else "standalone")
+    eff_parent = parent_project_code if inferred_role == "subproject" else None
+    eff_ws_root = workspace_root if workspace_root is not None else data.get("workspace_root")
+
+    data["project_code"] = project_code
+    data.setdefault("project_name", project_name)
+    data["project_role"] = inferred_role
+    data["parent_project_code"] = eff_parent
+    data["workspace_root"] = eff_ws_root
+    data["wsl_path"] = wsl_path
+    data["windows_path"] = windows_path
+    data["gateway_url"] = GATEWAY_URL
+    if isinstance(context_boundary, dict):
+        data["context_boundary"] = context_boundary
+    elif not isinstance(data.get("context_boundary"), dict):
+        data["context_boundary"] = dict(DEFAULT_CONTEXT_BOUNDARY)
+    data["os_version"] = gateway_version
+    data["bootstrap_version"] = gateway_version
+    return data
+
+
 def init_cmd(args):
     target_path = os.path.abspath(args.path)
     if not os.path.exists(target_path):
@@ -315,6 +370,11 @@ def init_cmd(args):
 
     wsl_path = convert_to_wsl_path(target_path)
     windows_path = convert_to_windows_path(target_path)
+    req_role = getattr(args, "role", None)
+    req_parent = getattr(args, "parent", None)
+    req_ws_root = getattr(args, "workspace_root", None)
+    if req_role == "workspace" and not req_ws_root:
+        req_ws_root = wsl_path
 
     print(f"[*] Inisialisasi Project '{project_name}' [{project_code}]...")
     print(f"    - WSL Path:     {wsl_path}")
@@ -328,6 +388,14 @@ def init_cmd(args):
         "windows_path": windows_path,
         "agent_name": "locomo-cli",
     }
+    if req_role:
+        payload["project_role"] = req_role
+    if req_parent:
+        payload["parent_project_code"] = req_parent
+    if req_ws_root:
+        payload["workspace_root"] = req_ws_root
+
+    res = {}
     data_bytes = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
         f"{GATEWAY_URL}/project/init",
@@ -341,21 +409,34 @@ def init_cmd(args):
     except Exception as e:
         print(f"[!] Warning: Gagal menghubungi Gateway di {GATEWAY_URL} ({e}). Melanjutkan pembuatan file lokal...")
 
-    # 2. Write .locomo pointer (with version metadata)
+    # 2. Write .locomo pointer (with version + multi-workspace hierarchy metadata)
     gw_version = fetch_gateway_version()
     pointer_file = os.path.join(target_path, ".locomo")
-    pointer_data = {
-        "project_code": project_code,
-        "project_name": project_name,
-        "wsl_path": wsl_path,
-        "windows_path": windows_path,
-        "gateway_url": GATEWAY_URL,
-        "os_version": gw_version,
-        "bootstrap_version": gw_version,
-    }
+    existing_ptr = {}
+    if os.path.exists(pointer_file):
+        try:
+            with open(pointer_file, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+                if isinstance(loaded, dict):
+                    existing_ptr = loaded
+        except Exception:
+            existing_ptr = {}
+    pointer_data = build_default_locomo_pointer(
+        project_code=project_code,
+        project_name=project_name,
+        wsl_path=wsl_path,
+        windows_path=windows_path,
+        gateway_version=gw_version,
+        project_role=res.get("project_role") or req_role,
+        parent_project_code=res.get("parent_project_code") if "parent_project_code" in res else req_parent,
+        workspace_root=res.get("workspace_root") if "workspace_root" in res else req_ws_root,
+        context_boundary=res.get("context_boundary") if isinstance(res.get("context_boundary"), dict) and res.get("context_boundary") else None,
+        existing=existing_ptr,
+    )
     with open(pointer_file, "w", encoding="utf-8") as f:
         json.dump(pointer_data, f, indent=2)
-    print(f"[+] File pointer dibuat: {pointer_file} (v{gw_version})")
+        f.write("\n")
+    print(f"[+] File pointer dibuat: {pointer_file} (v{gw_version}, role={pointer_data['project_role']})")
 
     # 3. Idempotently inject universal agent bootstrap files
     block = generate_agents_md_content(project_code, project_name, wsl_path, windows_path, version=gw_version)
@@ -437,13 +518,28 @@ def migrate_cmd(args):
                 pass
 
     # 2. Registrasi ke Gateway
+    req_role = getattr(args, "role", None)
+    req_parent = getattr(args, "parent", None)
+    req_ws_root = getattr(args, "workspace_root", None)
+    if req_role == "workspace" and not req_ws_root:
+        req_ws_root = wsl_path
+
     payload = {
         "project_code": project_code,
         "project_name": project_name,
         "wsl_path": wsl_path,
         "windows_path": windows_path,
-        "tech_stack": extracted_cortex["tech_stack"]
+        "tech_stack": extracted_cortex["tech_stack"],
+        "agent_name": "locomo-cli",
     }
+    if req_role:
+        payload["project_role"] = req_role
+    if req_parent:
+        payload["parent_project_code"] = req_parent
+    if req_ws_root:
+        payload["workspace_root"] = req_ws_root
+
+    res = {}
     data_bytes = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
         f"{GATEWAY_URL}/project/init",
@@ -457,25 +553,41 @@ def migrate_cmd(args):
     except Exception as e:
         print(f"[!] Warning Gateway: {e}")
 
-    # 3. Tulis pointer .locomo
+    # 3. Tulis pointer .locomo (selaras v12.5+ & multi-workspace hierarchy, preserve custom keys)
+    gw_version = fetch_gateway_version()
     pointer_file = os.path.join(target_path, ".locomo")
-    pointer_data = {
-        "project_code": project_code,
-        "project_name": project_name,
-        "wsl_path": wsl_path,
-        "windows_path": windows_path,
-        "gateway_url": GATEWAY_URL
-    }
+    existing_ptr = {}
+    if os.path.exists(pointer_file):
+        try:
+            with open(pointer_file, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+                if isinstance(loaded, dict):
+                    existing_ptr = loaded
+        except Exception:
+            existing_ptr = {}
+    pointer_data = build_default_locomo_pointer(
+        project_code=project_code,
+        project_name=project_name,
+        wsl_path=wsl_path,
+        windows_path=windows_path,
+        gateway_version=gw_version,
+        project_role=res.get("project_role") or req_role,
+        parent_project_code=res.get("parent_project_code") if "parent_project_code" in res else req_parent,
+        workspace_root=res.get("workspace_root") if "workspace_root" in res else req_ws_root,
+        context_boundary=res.get("context_boundary") if isinstance(res.get("context_boundary"), dict) and res.get("context_boundary") else None,
+        existing=existing_ptr,
+    )
     with open(pointer_file, "w", encoding="utf-8") as f:
         json.dump(pointer_data, f, indent=2)
-    print(f"[+] Pointer .locomo dibuat: {pointer_file}")
+        f.write("\n")
+    print(f"[+] Pointer .locomo dibuat: {pointer_file} (v{gw_version}, role={pointer_data['project_role']})")
 
-    # 4. Tulis AGENTS.md v11
+    # 4. Tulis AGENTS.md selaras versi Gateway
     agents_md_file = os.path.join(target_path, "AGENTS.md")
-    agents_md_content = generate_agents_md_content(project_code, project_name, wsl_path, windows_path)
+    agents_md_content = generate_agents_md_content(project_code, project_name, wsl_path, windows_path, version=gw_version)
     with open(agents_md_file, "w", encoding="utf-8") as f:
         f.write(agents_md_content)
-    print(f"[+] AGENTS.md v11 diperbarui: {agents_md_file}")
+    print(f"[+] AGENTS.md v{gw_version} diperbarui: {agents_md_file}")
 
     # 5. Bersihkan folder legacy di workspace
     for ldir in [os.path.join(target_path, ".agents"), os.path.join(target_path, ".antigravity")]:
@@ -558,7 +670,15 @@ def bootcheck_cmd(args):
             if os.path.exists(os.path.join(mem_dir, name))
         ]
         local_ok = "cortex.json" in found
-        print(f"[{'✓' if local_ok else '!'}] Trinity Memory ({mem_dir}): {', '.join(found) if found else 'EMPTY'}")
+        if gw_ok:
+            missing_core = [n for n in ("cortex.json", "changelog.md", "error-traces.log") if n not in found]
+            id_note = "id.json: present" if "id.json" in found else "id.json: optional (SSoT=os_projects)"
+            print(f"[{'✓' if local_ok else '!'}] Trinity Memory ({mem_dir}): {', '.join(found) if found else 'EMPTY'} | {id_note}")
+            if missing_core:
+                print(f"[!] File lokal belum lengkap: {', '.join(missing_core)}")
+        else:
+            id_note = "" if "id.json" in found else " | [!] Driverless Mode: id.json belum ada (rekomendasi Trinity 1)"
+            print(f"[{'✓' if local_ok else '!'}] Trinity Memory ({mem_dir}): {', '.join(found) if found else 'EMPTY'}{id_note}")
         cortex_file = os.path.join(mem_dir, "cortex.json")
         if cortex_data is None and os.path.exists(cortex_file):
             try:
@@ -568,6 +688,18 @@ def bootcheck_cmd(args):
                 pass
     else:
         print(f"[!] Trinity Memory: tidak ditemukan di {home_docs} maupun {sandbox_docs}")
+
+    if has_pointer:
+        try:
+            with open(".locomo", "r", encoding="utf-8") as f:
+                ptr = json.load(f) or {}
+            role = ptr.get("project_role")
+            parent = ptr.get("parent_project_code")
+            ws_root = ptr.get("workspace_root")
+            if role or parent or ws_root:
+                print(f"[✓] Hierarchy (.locomo): role={role or 'standalone'} | parent={parent or '-'} | workspace_root={ws_root or '-'}")
+        except Exception:
+            pass
 
     if isinstance(cortex_data, dict):
         ver = cortex_data.get("version", "?")
@@ -687,14 +819,28 @@ def ensure_cmd(args):
     windows_path = convert_to_windows_path(target_path)
     client_version = str(pointer.get("os_version") or "").strip() or None
 
-    payload = json.dumps({
+    body = {
         "project_code": project_code,
         "project_name": project_name,
         "wsl_path": wsl_path,
         "windows_path": windows_path,
         "client_version": client_version,
         "agent_name": "locomo-cli",
-    }).encode("utf-8")
+    }
+    role_val = getattr(args, "role", None) or pointer.get("project_role")
+    parent_val = getattr(args, "parent", None) or pointer.get("parent_project_code")
+    ws_root_val = getattr(args, "workspace_root", None) or pointer.get("workspace_root")
+    boundary_val = pointer.get("context_boundary")
+    if role_val:
+        body["project_role"] = role_val
+    if parent_val:
+        body["parent_project_code"] = parent_val
+    if ws_root_val:
+        body["workspace_root"] = ws_root_val
+    if isinstance(boundary_val, dict):
+        body["context_boundary"] = boundary_val
+
+    payload = json.dumps(body).encode("utf-8")
     req = urllib.request.Request(
         f"{GATEWAY_URL}/project/ensure",
         data=payload,
@@ -709,12 +855,15 @@ def ensure_cmd(args):
         sys.exit(1)
 
     gw_version = str(res.get("gateway_version") or fetch_gateway_version()).strip()
+    hier = res.get("hierarchy") or {}
     sync_res = sync_project_pointer_and_bootstrap(
-        target_path, project_code, project_name, wsl_path, windows_path, gw_version
+        target_path, project_code, project_name, wsl_path, windows_path, gw_version, hierarchy=hier or None
     )
     cortex = res.get("cortex") or {}
     print(f"=== Locomo Ensure [{project_code}] ===")
     print(f"[✓] Action: {res.get('action')} | Gateway v{gw_version}")
+    if hier:
+        print(f"[✓] Hierarchy: role={hier.get('project_role', '?')} | parent={hier.get('parent_project_code') or '-'} | workspace_root={hier.get('workspace_root') or '-'}")
     print(f"[✓] Cortex: Phase={cortex.get('current_phase', '?')} | Status={cortex.get('status', '?')} | Tasks={len(cortex.get('active_tasks') or [])}")
     if sync_res["pointer_updated"] or sync_res["updated_agent_files"]:
         print(f"[✓] Synced v{gw_version}: pointer={sync_res['pointer_updated']}, files={sync_res['updated_agent_files']}")
@@ -731,12 +880,18 @@ def main():
     p_init.add_argument("path", help="Path direktori project")
     p_init.add_argument("--name", help="Nama display project", default=None)
     p_init.add_argument("--code", help="Kode unik project (project_code)", default=None)
+    p_init.add_argument("--role", choices=["standalone", "workspace", "subproject"], help="Peran hierarki project", default=None)
+    p_init.add_argument("--parent", help="Kode workspace induk (untuk project_role=subproject)", default=None)
+    p_init.add_argument("--workspace-root", help="Path root workspace bersama", default=None)
 
     # migrate
-    p_mig = subparsers.add_parser("migrate", help="Migrasi & auto-upgrade project legacy (v10) ke v11")
+    p_mig = subparsers.add_parser("migrate", help="Migrasi & auto-upgrade project legacy ke standar Locomo OS terbaru")
     p_mig.add_argument("path", help="Path direktori project", default=".", nargs="?")
     p_mig.add_argument("--name", help="Nama display project", default=None)
     p_mig.add_argument("--code", help="Kode unik project (project_code)", default=None)
+    p_mig.add_argument("--role", choices=["standalone", "workspace", "subproject"], help="Peran hierarki project", default=None)
+    p_mig.add_argument("--parent", help="Kode workspace induk (untuk project_role=subproject)", default=None)
+    p_mig.add_argument("--workspace-root", help="Path root workspace bersama", default=None)
 
     # status
     p_status = subparsers.add_parser("status", help="Lihat status Cortex kognitif project")
@@ -751,6 +906,9 @@ def main():
     p_ensure.add_argument("path", default=".", nargs="?", help="Path direktori project")
     p_ensure.add_argument("--code", help="Kode unik project", default=None)
     p_ensure.add_argument("--name", help="Nama display project", default=None)
+    p_ensure.add_argument("--role", choices=["standalone", "workspace", "subproject"], help="Peran hierarki project", default=None)
+    p_ensure.add_argument("--parent", help="Kode workspace induk (untuk project_role=subproject)", default=None)
+    p_ensure.add_argument("--workspace-root", help="Path root workspace bersama", default=None)
 
     # ask
     p_ask = subparsers.add_parser("ask", help="Tanyakan instruksi ke AI Model dengan Grounding Memori Proyek")

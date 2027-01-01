@@ -109,6 +109,59 @@ class SyncProjectAgentsTestCase(unittest.TestCase):
             self.assertEqual(ptr["context_boundary"], "isolated")
             self.assertNotEqual(ptr["template_hash"], "deadbeef0000")
 
+    def test_syncs_hierarchy_metadata_and_defaults_context_boundary(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proj_dir = Path(tmp) / "sub-proj"
+            proj_dir.mkdir()
+            proj = {
+                "project_code": "sub-proj",
+                "project_name": "Sub Project",
+                "wsl_path": str(proj_dir),
+                "windows_path": "",
+                "project_role": "subproject",
+                "parent_project_code": "locomo-factory",
+                "workspace_root": "/home/dev360_03/locomo-factory",
+            }
+            r_dry = spa.sync_single_project(
+                proj, gateway_url="http://127.0.0.1:8000", gateway_version="12.5.0", apply=False
+            )
+            self.assertEqual(r_dry["status"], "DRIFT")
+
+            r_apply = spa.sync_single_project(
+                proj, gateway_url="http://127.0.0.1:8000", gateway_version="12.5.0", apply=True
+            )
+            self.assertEqual(r_apply["status"], "UPDATED")
+            ptr = json.loads((proj_dir / ".locomo").read_text(encoding="utf-8"))
+            self.assertEqual(ptr["project_role"], "subproject")
+            self.assertEqual(ptr["parent_project_code"], "locomo-factory")
+            self.assertEqual(ptr["workspace_root"], "/home/dev360_03/locomo-factory")
+            self.assertEqual(
+                ptr["context_boundary"],
+                {"cross_project_read": False, "cross_project_write": False},
+            )
+
+            # Second run strictly idempotent OK
+            r_ok = spa.sync_single_project(
+                proj, gateway_url="http://127.0.0.1:8000", gateway_version="12.5.0", apply=True
+            )
+            self.assertEqual(r_ok["status"], "OK")
+            self.assertEqual(r_ok["updated"], [])
+
+            # Hierarchy drift detected when parent/role changes in os_projects
+            proj_moved = dict(proj, project_role="workspace", parent_project_code=None)
+            r_drift = spa.sync_single_project(
+                proj_moved, gateway_url="http://127.0.0.1:8000", gateway_version="12.5.0", apply=False
+            )
+            self.assertEqual(r_drift["status"], "DRIFT")
+            self.assertTrue(any("hierarchy_drift(project_role" in x for x in r_drift["pointer"]["reasons"]))
+
+            spa.sync_single_project(
+                proj_moved, gateway_url="http://127.0.0.1:8000", gateway_version="12.5.0", apply=True
+            )
+            ptr2 = json.loads((proj_dir / ".locomo").read_text(encoding="utf-8"))
+            self.assertEqual(ptr2["project_role"], "workspace")
+            self.assertIsNone(ptr2["parent_project_code"])
+
     def test_missing_path_is_skipped(self) -> None:
         proj = {
             "project_code": "ghost",

@@ -18,6 +18,15 @@ from domains.cortex.service import (
     resolve_project_docs_dir,
     list_backups,
 )
+from domains.cortex.hierarchy import (
+    ensure_can_change_role,
+    ensure_valid_parent_and_no_cycle,
+    fetch_hierarchy_summary,
+    get_workspace_tree as query_workspace_tree,
+    list_workspaces as query_workspaces,
+    resolve_role_parent_update,
+    validate_hierarchy_fields,
+)
 from domains.cortex.memory_ops import (
     get_memory_status,
     start_backfill,
@@ -109,34 +118,25 @@ def _record_project_agent(conn, project_code: str, agent_name: str):
 
 router = APIRouter(tags=["Cortex"])
 
-class ProjectInit(BaseModel):
-    project_code:        str
-    project_name:        str
-    wsl_path:            Optional[str] = None
-    windows_path:        Optional[str] = None
-    api_key_hash:        Optional[str] = None
-    tech_stack:          Optional[Dict[str, str]] = None
-    agent_name:          Optional[str] = None
-    parent_project_code: Optional[str] = None
-    workspace_root:      Optional[str] = None
-    project_role:        Optional[str] = "standalone"
-
-class ContextBundlePayload(BaseModel):
-    project_code: str
-    task_focus: Optional[str] = None
-
-
 
 @router.post("/project/ensure")
 def ensure_project_context(data: ProjectEnsurePayload, request: Request):
-    """Idempotent auto-init / auto-bootcheck / resync endpoint.
+    """Idempotent auto-init / auto-bootcheck / resync endpoint (multi-workspace aware).
 
     - Jika project belum ada di `os_projects` -> auto-init (`INITIALIZED`).
-    - Jika project sudah ada -> resync state terbaru (`RESYNCED`).
+    - Jika project sudah ada -> resync state terbaru (`RESYNCED`), mempertahankan
+      `project_role`, `parent_project_code`, `workspace_root`, dan `context_boundary`
+      kecuali caller secara eksplisit mengirim pembaruan.
     - Membandingkan `client_version` terhadap `settings.GATEWAY_VERSION` untuk memicu
       auto-update `.locomo` pointer & marker `AGENTS.md` bila berbeda.
     """
-    safe_code = validate_project_code(data.project_code, allow_global=False)
+    spec = validate_hierarchy_fields(
+        data.project_code,
+        data.parent_project_code,
+        data.project_role,
+        data.workspace_root,
+    )
+    safe_code = spec.project_code
     agent_name = _resolve_agent_name(request, data.agent_name)
     gw_version = settings.GATEWAY_VERSION
     os_version = settings.OS_VERSION
@@ -154,7 +154,12 @@ def ensure_project_context(data: ProjectEnsurePayload, request: Request):
                 project_name=data.project_name or safe_code,
                 wsl_path=data.wsl_path,
                 windows_path=data.windows_path,
+                tech_stack=data.tech_stack,
                 agent_name=agent_name,
+                parent_project_code=spec.parent_project_code,
+                workspace_root=spec.workspace_root,
+                project_role=spec.project_role,
+                context_boundary=data.context_boundary,
             ),
             request=request,
         )
@@ -167,16 +172,61 @@ def ensure_project_context(data: ProjectEnsurePayload, request: Request):
             "gateway_version": gw_version,
             "os_version": os_version,
             "pointer_needs_update": True,
+            "identity_source": "os_projects",
+            "hierarchy": {
+                "project_code": safe_code,
+                "project_role": init_res.get("project_role"),
+                "parent_project_code": init_res.get("parent_project_code"),
+                "workspace_root": init_res.get("workspace_root"),
+                "context_boundary": init_res.get("context_boundary") or {},
+                "subproject_count": 0,
+                "identity_source": "os_projects",
+            },
             "cortex": cortex,
             "init_result": init_res,
             "recent_changelog": [],
             "recent_errors": [],
         }
 
-    cortex = get_cortex_state(safe_code)
+    # Optional explicit hierarchy/metadata sync on RESYNCED (never clobbers omitted fields)
+    has_meta_update = any(
+        val is not None
+        for val in (spec.parent_project_code, spec.project_role, spec.workspace_root, data.context_boundary)
+    )
+    hierarchy = None
     recent_changelog = []
     recent_errors = []
     with db_connection() as conn:
+        if has_meta_update:
+            resolved = resolve_role_parent_update(conn, spec)
+            ensure_can_change_role(conn, safe_code, resolved.effective_role)
+            parent_meta = ensure_valid_parent_and_no_cycle(conn, safe_code, resolved.effective_parent)
+            eff_workspace_root = spec.workspace_root or (parent_meta.get("workspace_root") if parent_meta else None)
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE os_projects
+                    SET parent_project_code = %s,
+                        workspace_root      = COALESCE(%s, workspace_root),
+                        project_role        = %s,
+                        context_boundary    = COALESCE(%s, context_boundary),
+                        last_agent          = %s,
+                        last_agent_at       = CURRENT_TIMESTAMP
+                    WHERE project_code = %s;
+                    """,
+                    (
+                        resolved.effective_parent,
+                        eff_workspace_root,
+                        resolved.effective_role,
+                        Json(data.context_boundary) if data.context_boundary is not None else None,
+                        agent_name,
+                        safe_code,
+                    ),
+                )
+            conn.commit()
+
+        hierarchy = fetch_hierarchy_summary(conn, safe_code)
+
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -191,6 +241,25 @@ def ensure_project_context(data: ProjectEnsurePayload, request: Request):
                 {"content": r[0], "metadata": r[1] or {}, "created_at": str(r[2])}
                 for r in cur.fetchall()
             ]
+            if not recent_changelog:
+                try:
+                    cur.execute(
+                        """
+                        SELECT message, agent_name, created_at
+                        FROM changelog
+                        WHERE project_code = %s
+                        ORDER BY created_at DESC LIMIT 5;
+                        """,
+                        (safe_code,),
+                    )
+                    recent_changelog = [
+                        {"content": r[0], "metadata": {"agent_name": r[1], "source": "changelog"}, "created_at": str(r[2])}
+                        for r in cur.fetchall()
+                    ]
+                except Exception as _exc:
+                    conn.rollback()
+                    logger.debug("changelog fallback skipped for %s: %s", safe_code, _exc)
+
             cur.execute(
                 """
                 SELECT content, metadata, created_at
@@ -204,7 +273,30 @@ def ensure_project_context(data: ProjectEnsurePayload, request: Request):
                 {"content": r[0], "metadata": r[1] or {}, "created_at": str(r[2])}
                 for r in cur.fetchall()
             ]
+            if not recent_errors:
+                try:
+                    cur.execute(
+                        """
+                        SELECT message, agent_name, status, created_at
+                        FROM error_traces
+                        WHERE project_code = %s
+                        ORDER BY created_at DESC LIMIT 5;
+                        """,
+                        (safe_code,),
+                    )
+                    recent_errors = [
+                        {
+                            "content": r[0],
+                            "metadata": {"agent_name": r[1], "status": r[2], "source": "error_traces"},
+                            "created_at": str(r[3]),
+                        }
+                        for r in cur.fetchall()
+                    ]
+                except Exception as _exc:
+                    conn.rollback()
+                    logger.debug("error_traces fallback skipped for %s: %s", safe_code, _exc)
 
+    cortex = get_cortex_state(safe_code)
     return {
         "status": "ok",
         "action": "RESYNCED",
@@ -213,6 +305,8 @@ def ensure_project_context(data: ProjectEnsurePayload, request: Request):
         "gateway_version": gw_version,
         "os_version": os_version,
         "pointer_needs_update": needs_update,
+        "identity_source": "os_projects",
+        "hierarchy": hierarchy,
         "cortex": cortex,
         "recent_changelog": recent_changelog,
         "recent_errors": recent_errors,
@@ -222,17 +316,34 @@ def ensure_project_context(data: ProjectEnsurePayload, request: Request):
 @router.post("/project/init")
 def init_project(data: ProjectInit, request: Request):
     agent_name = _resolve_agent_name(request, data.agent_name)
-    safe_code = validate_project_code(data.project_code, allow_global=False)
+    spec = validate_hierarchy_fields(
+        data.project_code,
+        data.parent_project_code,
+        data.project_role,
+        data.workspace_root,
+    )
+    safe_code = spec.project_code
     project_docs_path = resolve_project_docs_dir(settings.LOCOMO_HOME, safe_code)
     project_docs_dir = str(project_docs_path)
+    boundary_param = Json(data.context_boundary) if data.context_boundary is not None else None
 
     with db_connection() as conn:
+        resolved = resolve_role_parent_update(conn, spec)
+        ensure_can_change_role(conn, safe_code, resolved.effective_role)
+        parent_meta = ensure_valid_parent_and_no_cycle(conn, safe_code, resolved.effective_parent)
+        effective_workspace_root = spec.workspace_root or (
+            parent_meta.get("workspace_root") if parent_meta else None
+        )
         cur = conn.cursor()
         try:
+            # Uses resolved (role, parent) pair validated against existing row so
+            # omitted fields never downgrade role and explicit role changes never
+            # violate PostgreSQL `chk_os_projects_role_parent_consistency`.
             cur.execute("""
                 INSERT INTO os_projects
-                    (project_code, project_name, wsl_path, windows_path, api_key_hash, tech_stack, last_agent, last_agent_at, parent_project_code, workspace_root, project_role)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP, %s, %s, %s)
+                    (project_code, project_name, wsl_path, windows_path, api_key_hash, tech_stack,
+                     last_agent, last_agent_at, parent_project_code, workspace_root, project_role, context_boundary)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP, %s, %s, %s, COALESCE(%s, '{}'::jsonb))
                 ON CONFLICT (project_code) DO UPDATE SET
                     project_name        = EXCLUDED.project_name,
                     wsl_path            = COALESCE(EXCLUDED.wsl_path,     os_projects.wsl_path),
@@ -241,17 +352,26 @@ def init_project(data: ProjectInit, request: Request):
                     tech_stack          = COALESCE(EXCLUDED.tech_stack,   os_projects.tech_stack),
                     last_agent          = EXCLUDED.last_agent,
                     last_agent_at       = CURRENT_TIMESTAMP,
-                    parent_project_code = COALESCE(EXCLUDED.parent_project_code, os_projects.parent_project_code),
-                    workspace_root      = COALESCE(EXCLUDED.workspace_root,      os_projects.workspace_root),
-                    project_role        = COALESCE(EXCLUDED.project_role,        os_projects.project_role)
+                    parent_project_code = %s,
+                    workspace_root      = COALESCE(%s,                    os_projects.workspace_root),
+                    project_role        = %s,
+                    context_boundary    = COALESCE(%s,                    os_projects.context_boundary)
+                RETURNING parent_project_code, workspace_root, project_role, context_boundary;
             """, (
                 safe_code, data.project_name, data.wsl_path, data.windows_path,
                 data.api_key_hash, Json(data.tech_stack) if data.tech_stack else None, agent_name,
-                data.parent_project_code, data.workspace_root, data.project_role or "standalone"
+                resolved.effective_parent, effective_workspace_root, resolved.effective_role, boundary_param,
+                resolved.effective_parent, effective_workspace_root, resolved.effective_role, boundary_param,
             ))
+            saved = cur.fetchone()
             conn.commit()
         finally:
             cur.close()
+
+        saved_parent = saved[0] if saved else resolved.effective_parent
+        saved_ws_root = saved[1] if saved else effective_workspace_root
+        saved_role = saved[2] if saved else resolved.effective_role
+        saved_boundary = (saved[3] or {}) if saved else (data.context_boundary or {})
 
         # Pillar 1: Scaffolding docs/{project_code}/
         wiki_dir = os.path.join(project_docs_dir, "wiki")
@@ -339,41 +459,28 @@ def init_project(data: ProjectInit, request: Request):
         "docs_path": project_docs_dir,
         "wsl_path": data.wsl_path,
         "windows_path": data.windows_path,
-        "parent_project_code": data.parent_project_code,
-        "workspace_root": data.workspace_root,
-        "project_role": data.project_role or "standalone",
+        "parent_project_code": saved_parent,
+        "workspace_root": saved_ws_root,
+        "project_role": saved_role,
+        "context_boundary": saved_boundary,
+        "identity_source": "os_projects",
         "memory_indexed": memory_indexed,
         "last_agent": agent_name
     }
 
 
+@router.get("/project/workspaces")
+def get_workspaces():
+    """Mengembalikan daftar seluruh workspace terdaftar beserta jumlah subproject dan standalone."""
+    with db_connection(register=False) as conn:
+        return query_workspaces(conn)
+
+
 @router.get("/project/tree/{workspace_code}")
 def get_project_tree(workspace_code: str):
-    """Mengembalikan hierarki multi-project (parent workspace + seluruh sub-proyek)."""
-    safe_workspace = validate_project_code(workspace_code, allow_global=False)
+    """Mengembalikan hierarki multi-project cycle-safe (root workspace + seluruh sub-proyek)."""
     with db_connection(register=False) as conn:
-        cur = conn.cursor()
-        try:
-            cur.execute("""
-                SELECT project_code, project_name, wsl_path, windows_path, parent_project_code, workspace_root, project_role, last_agent, last_agent_at
-                FROM os_projects
-                WHERE project_code = %s OR parent_project_code = %s
-                ORDER BY CASE WHEN project_code = %s THEN 0 ELSE 1 END, project_code;
-            """, (safe_workspace, safe_workspace, safe_workspace))
-            rows = cur.fetchall()
-        finally:
-            cur.close()
-    if not rows:
-        raise HTTPException(status_code=404, detail=f"Workspace '{safe_workspace}' tidak ditemukan.")
-    items = [
-        {
-            "project_code": r[0], "project_name": r[1], "wsl_path": r[2],
-            "windows_path": r[3], "parent_project_code": r[4], "workspace_root": r[5],
-            "project_role": r[6], "last_agent": r[7], "last_agent_at": str(r[8]) if r[8] else None,
-        }
-        for r in rows
-    ]
-    return {"status": "success", "workspace_code": safe_workspace, "count": len(items), "projects": items}
+        return query_workspace_tree(conn, workspace_code)
 
 
 # ── Pilar 2: Smart Environment Project Metadata ───────────────────────────────

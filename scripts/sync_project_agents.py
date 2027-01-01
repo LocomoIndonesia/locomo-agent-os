@@ -148,6 +148,7 @@ def _analyze_pointer(
     gateway_url: str,
     expected_version: str,
     expected_hash: str,
+    expected_hierarchy: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     data: Dict[str, Any] = {}
     reasons: List[str] = []
@@ -173,6 +174,16 @@ def _analyze_pointer(
         reasons.append(f"gateway_url_drift({data.get('gateway_url') or 'none'}->{gateway_url})")
     if str(data.get("template_hash") or "").strip() != expected_hash:
         reasons.append(f"template_hash_drift({data.get('template_hash') or 'none'}->{expected_hash})")
+
+    if isinstance(expected_hierarchy, dict):
+        for key in ("project_role", "parent_project_code", "workspace_root"):
+            if key in expected_hierarchy:
+                exp_val = expected_hierarchy[key]
+                cur_val = data.get(key)
+                if key not in data or cur_val != exp_val:
+                    reasons.append(f"hierarchy_drift({key}:{cur_val!r}->{exp_val!r})")
+        if not isinstance(data.get("context_boundary"), dict):
+            reasons.append("missing_context_boundary")
 
     return {
         "exists": True,
@@ -219,9 +230,17 @@ def sync_single_project(
     )
     expected_hash = _block_hash(expected_block)
 
+    expected_hierarchy: Optional[Dict[str, Any]] = None
+    if any(k in proj for k in ("project_role", "parent_project_code", "workspace_root")):
+        expected_hierarchy = {
+            "project_role": proj.get("project_role") or "standalone",
+            "parent_project_code": proj.get("parent_project_code"),
+            "workspace_root": proj.get("workspace_root"),
+        }
+
     pointer_path = Path(target_dir) / ".locomo"
     pointer_report, pointer_data = _analyze_pointer(
-        pointer_path, code, gateway_url, gateway_version, expected_hash
+        pointer_path, code, gateway_url, gateway_version, expected_hash, expected_hierarchy
     )
 
     agent_reports: List[Dict[str, Any]] = []
@@ -235,7 +254,7 @@ def sync_single_project(
     has_drift = pointer_report["status"] != "OK" or any(r["status"] != "OK" for r in agent_reports)
 
     if apply and has_drift:
-        # 1. Update .locomo preserving all custom keys (e.g., context_boundary)
+        # 1. Update .locomo preserving all custom keys (e.g., custom context_boundary)
         if pointer_report["status"] != "OK":
             new_ptr = dict(pointer_data)
             new_ptr["project_code"] = code
@@ -244,6 +263,11 @@ def sync_single_project(
                 new_ptr.setdefault("wsl_path", wsl_path)
             if win_path:
                 new_ptr.setdefault("windows_path", win_path)
+            if isinstance(expected_hierarchy, dict):
+                for key, val in expected_hierarchy.items():
+                    new_ptr[key] = val
+                if not isinstance(new_ptr.get("context_boundary"), dict):
+                    new_ptr["context_boundary"] = dict(locomo_cli.DEFAULT_CONTEXT_BOUNDARY)
             new_ptr["gateway_url"] = gateway_url
             new_ptr["os_version"] = gateway_version
             new_ptr["bootstrap_version"] = gateway_version

@@ -1,5 +1,8 @@
 from pydantic import BaseModel
-from typing import List, Optional, Dict, Any
+from typing import List, Literal, Optional, Dict, Any
+
+ProjectRole = Literal["standalone", "workspace", "subproject"]
+
 
 class RepoMapPayload(BaseModel):
     project_code: str
@@ -17,21 +20,30 @@ class ContextBundlePayload(BaseModel):
     task_focus: Optional[str] = None
 
 class ProjectInit(BaseModel):
-    project_code:  str
-    project_name:  str
-    wsl_path:      Optional[str] = None
-    windows_path:  Optional[str] = None
-    api_key_hash:  Optional[str] = None
-    tech_stack:    Optional[Dict[str, str]] = None
-    agent_name:    Optional[str] = None
+    project_code:        str
+    project_name:        str
+    wsl_path:            Optional[str] = None
+    windows_path:        Optional[str] = None
+    api_key_hash:        Optional[str] = None
+    tech_stack:          Optional[Dict[str, str]] = None
+    agent_name:          Optional[str] = None
+    parent_project_code: Optional[str] = None
+    workspace_root:      Optional[str] = None
+    project_role:        Optional[ProjectRole] = None
+    context_boundary:    Optional[Dict[str, Any]] = None
 
 class ProjectEnsurePayload(BaseModel):
-    project_code:   str
-    project_name:   Optional[str] = None
-    wsl_path:       Optional[str] = None
-    windows_path:   Optional[str] = None
-    client_version: Optional[str] = None
-    agent_name:     Optional[str] = None
+    project_code:        str
+    project_name:        Optional[str] = None
+    wsl_path:            Optional[str] = None
+    windows_path:        Optional[str] = None
+    client_version:      Optional[str] = None
+    agent_name:          Optional[str] = None
+    tech_stack:          Optional[Dict[str, str]] = None
+    parent_project_code: Optional[str] = None
+    workspace_root:      Optional[str] = None
+    project_role:        Optional[ProjectRole] = None
+    context_boundary:    Optional[Dict[str, Any]] = None
 
 class CortexTransition(BaseModel):
     project_code: str

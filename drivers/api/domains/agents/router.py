@@ -868,7 +868,13 @@ def api_list_active_locks(project_code: Optional[str] = None):
 def api_list_projects():
     conn = get_db_connection()
     cur = conn.cursor()
-    cur.execute("SELECT project_code, project_name, wsl_path, windows_path, description, created_at FROM os_projects ORDER BY project_code ASC")
+    cur.execute("""
+        SELECT project_code, project_name, wsl_path, windows_path, description, created_at,
+               COALESCE(project_role, 'standalone'), parent_project_code, workspace_root,
+               COALESCE(context_boundary, '{}'::jsonb)
+        FROM os_projects
+        ORDER BY project_code ASC
+    """)
     rows = cur.fetchall()
     cur.close()
     conn.close()
@@ -880,7 +886,11 @@ def api_list_projects():
             "wsl_path": r[2] or "",
             "windows_path": r[3] or "",
             "description": r[4] or "",
-            "created_at": str(r[5]) if r[5] else ""
+            "created_at": str(r[5]) if r[5] else "",
+            "project_role": r[6] or "standalone",
+            "parent_project_code": r[7],
+            "workspace_root": r[8],
+            "context_boundary": r[9] or {},
         })
     return {"status": "success", "count": len(projects), "projects": projects}
 
@@ -953,8 +963,3 @@ def _record_project_agent(conn, project_code: str, agent_name: str):
         except Exception as rb_err:
             logging.getLogger(__name__).debug("rollback failed in _record_project_agent: %s", rb_err)
         logging.getLogger(__name__).warning("[Record Agent Error] %s: %s", project_code, e)
-
-
-# ── Pilar 1: Project Init & Auto-Folder Generation ─────────────────────────────
-class ProjectInit(BaseModel):
-    project_code:  str
