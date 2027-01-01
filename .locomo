@@ -1,0 +1,10 @@
+{
+  "project_code": "locomo-agent",
+  "project_name": "Locomo Agent OS Kernel",
+  "wsl_path": "/home/dev360_03/locomo-factory/locomo.agent-project",
+  "windows_path": "\\\\wsl.localhost\\Ubuntu\\home\\dev360_03\\locomo-factory\\locomo.agent-project",
+  "gateway_url": "http://127.0.0.1:8000",
+  "os_version": "12.5.0",
+  "bootstrap_version": "12.5.0",
+  "template_hash": "bcb29f255421"
+}
