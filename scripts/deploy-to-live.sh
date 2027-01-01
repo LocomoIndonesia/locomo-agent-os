@@ -44,6 +44,7 @@ ROTATE_KEY="${LOCOMO_ROTATE_LIVE_KEY:-0}"
 MIGRATIONS=(
   "migrate_p0_file_locks_scope.sql"
   "migrate_v12_6_identity_policy_kernel.sql"
+  "migrate_v12_6_multi_workspace_hierarchy.sql"
 )
 
 echo "========================================================"
