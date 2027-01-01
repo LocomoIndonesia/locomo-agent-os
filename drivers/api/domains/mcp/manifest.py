@@ -24,7 +24,7 @@ MCP_MANIFEST = {
         },
         {
             "name": "ensure_project_context",
-            "description": "Idempotent auto-init (jika project belum terdaftar) atau auto-bootcheck/resync (jika sudah ada), sekaligus mendeteksi apakah pointer .locomo & AGENTS.md perlu update versi",
+            "description": "Idempotent auto-init (jika project belum terdaftar) atau auto-bootcheck/resync (jika sudah ada), multi-workspace & subproject aware, sekaligus mendeteksi apakah pointer .locomo & AGENTS.md perlu update versi",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -33,7 +33,11 @@ MCP_MANIFEST = {
                     "wsl_path": {"type": "string"},
                     "windows_path": {"type": "string"},
                     "client_version": {"type": "string", "description": "Versi os_version/bootstrap_version dari file .locomo saat ini"},
-                    "agent_name": {"type": "string"}
+                    "agent_name": {"type": "string"},
+                    "parent_project_code": {"type": "string", "description": "Opsional: kode workspace induk untuk project_role='subproject'"},
+                    "workspace_root": {"type": "string", "description": "Opsional: path root workspace bersama"},
+                    "project_role": {"type": "string", "enum": ["standalone", "workspace", "subproject"], "description": "Opsional: peran project dalam hierarki multi-workspace"},
+                    "context_boundary": {"type": "object", "description": "Opsional: batas isolasi cross_project_read/write dan path allowlist"}
                 },
                 "required": ["project_code"]
             }

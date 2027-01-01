@@ -953,8 +953,3 @@ def _record_project_agent(conn, project_code: str, agent_name: str):
         except Exception as rb_err:
             logging.getLogger(__name__).debug("rollback failed in _record_project_agent: %s", rb_err)
         logging.getLogger(__name__).warning("[Record Agent Error] %s: %s", project_code, e)
-
-
-# ── Pilar 1: Project Init & Auto-Folder Generation ─────────────────────────────
-class ProjectInit(BaseModel):
-    project_code:  str

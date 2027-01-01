@@ -52,7 +52,13 @@ class TestProjectEnsureAndVersionSync(unittest.TestCase):
         mock_cur = MagicMock()
         mock_conn.__enter__.return_value = mock_conn
         mock_conn.cursor.return_value.__enter__.return_value = mock_cur
-        mock_cur.fetchone.return_value = ("existing-proj", "Existing Project")
+        hier_row = ("existing-proj", "Existing Project", "standalone", None, "/ws", "/ws", {}, 0)
+        mock_cur.fetchone.side_effect = [
+            ("existing-proj", "Existing Project"),
+            hier_row,
+            ("existing-proj", "Existing Project"),
+            hier_row,
+        ]
         mock_cur.fetchall.return_value = []
 
         req = SimpleNamespace(headers={"x-agent-name": "antigravity"})
@@ -66,6 +72,8 @@ class TestProjectEnsureAndVersionSync(unittest.TestCase):
             )
             self.assertEqual(res_old["action"], "RESYNCED")
             self.assertTrue(res_old["pointer_needs_update"])
+            self.assertEqual(res_old["identity_source"], "os_projects")
+            self.assertEqual(res_old["hierarchy"]["project_role"], "standalone")
 
             res_same = cortex_router.ensure_project_context(
                 ProjectEnsurePayload(project_code="existing-proj", client_version=res_old["gateway_version"]),
