@@ -381,8 +381,11 @@ def create_skill(conn, data: Dict[str, Any], actor: str, locomo_home: str) -> Di
             detail=f"Gagal menghasilkan embedding_v2 ({EMBEDDING_MODEL}) dari Ollama lokal.",
         )
 
-    is_global = bool(data.get("is_global", True)) if not data.get("project_code") else bool(data.get("is_global", False))
-    project_code = data.get("project_code") or None
+    project_code = (data.get("project_code") or "").strip() or None
+    raw_global = data.get("is_global")
+    is_global = (project_code is None) if raw_global is None else bool(raw_global)
+    if not is_global and not project_code:
+        raise HTTPException(status_code=400, detail="Skill non-global wajib memiliki project_code.")
 
     with conn.cursor() as cur:
         cur.execute("SELECT 1 FROM wiki_skills WHERE slug = %s;", (safe_slug,))
@@ -457,7 +460,8 @@ def update_skill(conn, slug: str, patch: Dict[str, Any], actor: str, locomo_home
             """
             SELECT id, title, description, category, skill_type, runtime,
                    input_schema, output_schema, code, test_cases,
-                   version, is_global, project_code, tags, content, content_hash
+                   version, is_global, project_code, tags, content, content_hash,
+                   COALESCE(is_active, TRUE)
             FROM wiki_skills
             WHERE slug = %s;
             """,
@@ -470,7 +474,7 @@ def update_skill(conn, slug: str, patch: Dict[str, Any], actor: str, locomo_home
         (
             skill_id, cur_title, cur_desc, cur_cat, cur_type, cur_rt,
             cur_in, cur_out, cur_code, cur_tests,
-            cur_ver, cur_global, cur_proj, cur_tags, cur_content, cur_hash,
+            cur_ver, cur_global, cur_proj, cur_tags, cur_content, cur_hash, cur_active,
         ) = row
 
         new_title = patch["title"] if patch.get("title") is not None else cur_title
@@ -483,7 +487,10 @@ def update_skill(conn, slug: str, patch: Dict[str, Any], actor: str, locomo_home
         new_code = patch["code"] if "code" in patch and patch["code"] is not None else cur_code
         new_tests = patch["test_cases"] if patch.get("test_cases") is not None else (cur_tests or [])
         new_global = patch["is_global"] if patch.get("is_global") is not None else cur_global
+        new_active = patch["is_active"] if patch.get("is_active") is not None else cur_active
         new_proj = patch["project_code"] if "project_code" in patch and patch["project_code"] is not None else cur_proj
+        if not new_global and not new_proj:
+            raise HTTPException(status_code=400, detail="Skill non-global wajib memiliki project_code.")
         new_tags = patch["tags"] if patch.get("tags") is not None else (cur_tags or [])
         new_content = patch["content"] if patch.get("content") is not None else cur_content
         new_hash = compute_content_hash(new_content or "")
@@ -516,7 +523,7 @@ def update_skill(conn, slug: str, patch: Dict[str, Any], actor: str, locomo_home
             UPDATE wiki_skills
             SET title = %s, description = %s, category = %s, skill_type = %s, runtime = %s,
                 input_schema = %s::jsonb, output_schema = %s::jsonb, code = %s, test_cases = %s::jsonb,
-                is_global = %s, project_code = %s, tags = %s, content = %s, content_hash = %s,
+                is_global = %s, is_active = %s, project_code = %s, tags = %s, content = %s, content_hash = %s,
                 source_agent = %s, version = version + 1, updated_at = CURRENT_TIMESTAMP
             WHERE id = %s
             RETURNING version, updated_at;
@@ -524,7 +531,7 @@ def update_skill(conn, slug: str, patch: Dict[str, Any], actor: str, locomo_home
             (
                 new_title, new_desc, new_cat, new_type, new_rt,
                 json.dumps(new_in), json.dumps(new_out), new_code, json.dumps(new_tests),
-                new_global, new_proj, list(new_tags), new_content, new_hash,
+                new_global, bool(new_active), new_proj, list(new_tags), new_content, new_hash,
                 actor, skill_id,
             ),
         )
@@ -565,6 +572,9 @@ def update_skill(conn, slug: str, patch: Dict[str, Any], actor: str, locomo_home
         "id": str(skill_id),
         "slug": safe_slug,
         "version": int(new_ver),
+        "is_global": bool(new_global),
+        "is_active": bool(new_active),
+        "project_code": new_proj,
         "reembedded": emb is not None,
         "disk_path": disk_path,
         "updated_at": str(updated_at),

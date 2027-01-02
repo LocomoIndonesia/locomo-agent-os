@@ -35,12 +35,38 @@ def _extract_iron_law_excerpt(content: Optional[str], max_chars: int = 750) -> s
     return text[:max_chars] + ("..." if len(text) > max_chars else "")
 
 
+def _compute_stack_adjustment(
+    runtime: str,
+    tags: List[str],
+    tech_stack: Optional[Dict[str, Any]],
+) -> float:
+    """Adjust rank score based on compatibility with project tech_stack."""
+    if not tech_stack:
+        return 0.0
+    stack_tokens = {
+        tok
+        for val in list(tech_stack.keys()) + [str(v) for v in tech_stack.values()]
+        for tok in re.findall(r"[a-z0-9_+-]{2,}", str(val).lower())
+    }
+    if not stack_tokens:
+        return 0.0
+    rt = (runtime or "any").lower()
+    if rt == "windows" and ("linux" in stack_tokens or "docker" in stack_tokens) and "windows" not in stack_tokens:
+        return -0.10
+    if rt != "any" and rt in stack_tokens:
+        return 0.04
+    if any(str(t).lower() in stack_tokens for t in tags):
+        return 0.04
+    return 0.0
+
+
 def _search_skills_pgvector(
     conn,
     project_code: str,
     embedding: List[float],
     limit: int = 3,
-    threshold: float = 0.35,
+    threshold: float = 0.45,
+    tech_stack: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     vec_str = "[" + ",".join(f"{float(v):.8f}" for v in embedding) + "]"
     with conn.cursor() as cur:
@@ -57,15 +83,19 @@ def _search_skills_pgvector(
                 ws.success_count,
                 ws.failure_count,
                 ws.content,
-                1.0 - (wse.embedding_v2 <=> %s::vector) AS similarity
+                1.0 - (wse.embedding_v2 <=> %s::vector) AS similarity,
+                ws.is_global,
+                ws.project_code,
+                ws.tags
             FROM wiki_skills ws
             JOIN wiki_skill_embeddings wse ON ws.id = wse.skill_id
             WHERE wse.embedding_v2 IS NOT NULL
+              AND COALESCE(ws.is_active, TRUE) = TRUE
               AND (ws.is_global = TRUE OR ws.project_code = %s)
             ORDER BY wse.embedding_v2 <=> %s::vector
             LIMIT %s;
             """,
-            (vec_str, project_code, vec_str, max(limit * 2, 6)),
+            (vec_str, project_code, vec_str, max(limit * 3, 8)),
         )
         rows = cur.fetchall()
 
@@ -76,8 +106,14 @@ def _search_skills_pgvector(
             continue
         s_cnt = int(r[7] or 0)
         f_cnt = int(r[8] or 0)
+        is_global = bool(r[11]) if len(r) > 11 else True
+        owner_proj = r[12] if len(r) > 12 else None
+        tags = list(r[13] or []) if len(r) > 13 else []
+
         reliability = (s_cnt + 1.0) / (s_cnt + f_cnt + 2.0)
-        rank_score = sim * 0.80 + reliability * 0.20
+        project_boost = 0.08 if (not is_global and owner_proj == project_code) else 0.0
+        stack_adj = _compute_stack_adjustment(r[6] or "any", tags, tech_stack)
+        rank_score = max(0.0, min(1.0, sim * 0.78 + reliability * 0.22 + project_boost + stack_adj))
         results.append({
             "id": str(r[0]),
             "slug": r[1],
@@ -86,6 +122,10 @@ def _search_skills_pgvector(
             "category": r[4] or "general",
             "skill_type": r[5] or "instructional",
             "runtime": r[6] or "any",
+            "scope": "global" if is_global else "project",
+            "project_code": owner_proj,
+            "success_count": s_cnt,
+            "failure_count": f_cnt,
             "similarity": round(sim, 4),
             "reliability": round(reliability, 4),
             "rank_score": round(rank_score, 4),
@@ -102,6 +142,8 @@ def _search_skills_lexical_fallback(
     project_code: str,
     intent_text: str,
     limit: int = 3,
+    min_score: float = 0.35,
+    tech_stack: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     """Fallback when Ollama embedding is unavailable: FTS + tag/slug overlap."""
     tokens = [t for t in re.findall(r"[A-Za-z0-9_]{2,}", (intent_text or "").lower()) if len(t) >= 2]
@@ -116,9 +158,11 @@ def _search_skills_lexical_fallback(
                 ts_rank(
                     to_tsvector('simple', coalesce(ws.slug, '') || ' ' || coalesce(ws.title, '') || ' ' || coalesce(ws.description, '')),
                     plainto_tsquery('simple', %s)
-                ) AS fts_rank
+                ) AS fts_rank,
+                ws.is_global, ws.project_code, ws.tags
             FROM wiki_skills ws
-            WHERE (ws.is_global = TRUE OR ws.project_code = %s)
+            WHERE COALESCE(ws.is_active, TRUE) = TRUE
+              AND (ws.is_global = TRUE OR ws.project_code = %s)
             ORDER BY fts_rank DESC, ws.success_count DESC
             LIMIT %s;
             """,
@@ -135,8 +179,17 @@ def _search_skills_lexical_fallback(
             continue
         s_cnt = int(r[7] or 0)
         f_cnt = int(r[8] or 0)
+        is_global = bool(r[11]) if len(r) > 11 else True
+        owner_proj = r[12] if len(r) > 12 else None
+        tags = list(r[13] or []) if len(r) > 13 else []
+
         reliability = (s_cnt + 1.0) / (s_cnt + f_cnt + 2.0)
+        project_boost = 0.08 if (not is_global and owner_proj == project_code) else 0.0
+        stack_adj = _compute_stack_adjustment(r[6] or "any", tags, tech_stack)
         score = min(1.0, (tok_hits / max(len(tokens), 1)) * 0.65 + min(fts, 1.0) * 0.2 + reliability * 0.15)
+        if score < min_score:
+            continue
+        rank_score = max(0.0, min(1.0, score + project_boost + stack_adj))
         results.append({
             "id": str(r[0]),
             "slug": r[1],
@@ -145,9 +198,13 @@ def _search_skills_lexical_fallback(
             "category": r[4] or "general",
             "skill_type": r[5] or "instructional",
             "runtime": r[6] or "any",
+            "scope": "global" if is_global else "project",
+            "project_code": owner_proj,
+            "success_count": s_cnt,
+            "failure_count": f_cnt,
             "similarity": round(score, 4),
             "reliability": round(reliability, 4),
-            "rank_score": round(score, 4),
+            "rank_score": round(rank_score, 4),
             "match_mode": "lexical_fallback",
             "_raw_content": r[9] or "",
         })
@@ -180,6 +237,29 @@ def _expand_skill_dependencies(conn, skill_ids: List[str]) -> List[Dict[str, str
         return []
 
 
+def _derive_lifecycle_advice(matched_skills: List[Dict[str, Any]], threshold: float) -> Dict[str, Any]:
+    if not matched_skills:
+        return {
+            "action": "create_candidate",
+            "target_slug": None,
+            "reason": f"No active WikiSkill met relevance threshold ({threshold}); capture a new reusable skill via upsert_wiki_skill if this workflow recurs.",
+        }
+    top = matched_skills[0]
+    total_runs = int(top.get("success_count", 0)) + int(top.get("failure_count", 0))
+    rel = float(top.get("reliability", 0.5))
+    if total_runs >= 2 and (rel < 0.45 or int(top.get("failure_count", 0)) > int(top.get("success_count", 0))):
+        return {
+            "action": "update_needed",
+            "target_slug": top["slug"],
+            "reason": f"Skill '{top['slug']}' has degraded reliability ({rel}); inspect and update via upsert_wiki_skill.",
+        }
+    return {
+        "action": "use",
+        "target_slug": top["slug"],
+        "reason": f"Skill '{top['slug']}' is relevant (score={top['rank_score']}, rel={rel}, scope={top.get('scope', 'global')}).",
+    }
+
+
 def recommend_proactive_context(
     conn,
     project_code: str,
@@ -188,10 +268,11 @@ def recommend_proactive_context(
     *,
     embedding_vector: Optional[List[float]] = None,
     top_skills: int = 3,
-    threshold: float = 0.35,
+    threshold: float = 0.45,
     include_ontology: bool = True,
     include_excerpt: bool = True,
     workspace_path: Optional[str] = None,
+    tech_stack: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Build a proactive recommendation fusing WikiSkills + Dependencies + Ontology Packs."""
     matched_skills: List[Dict[str, Any]] = []
@@ -205,11 +286,12 @@ def recommend_proactive_context(
         try:
             if emb:
                 matched_skills = _search_skills_pgvector(
-                    conn, project_code, emb, limit=top_skills, threshold=threshold
+                    conn, project_code, emb, limit=top_skills, threshold=threshold, tech_stack=tech_stack
                 )
             if not matched_skills:
                 matched_skills = _search_skills_lexical_fallback(
-                    conn, project_code, intent_text, limit=top_skills
+                    conn, project_code, intent_text, limit=top_skills,
+                    min_score=max(threshold * 0.75, 0.35), tech_stack=tech_stack,
                 )
         except Exception as exc:
             logger.debug("proactive skill search skipped: %s", exc)
@@ -220,6 +302,7 @@ def recommend_proactive_context(
 
     skill_ids = [s["id"] for s in matched_skills]
     dependencies = _expand_skill_dependencies(conn, skill_ids)
+    lifecycle_advice = _derive_lifecycle_advice(matched_skills, threshold)
 
     # Clean internal raw content & attach bounded Tier 2 excerpt
     for s in matched_skills:
@@ -278,12 +361,15 @@ def recommend_proactive_context(
             lines.append(f"- [{inv['id']} / {inv['entity']}] {inv['rule']}")
     if active_workflow or required_gates:
         lines.append(f"WORKFLOW={active_workflow or 'default'} | VERIFIER_GATES={','.join(required_gates) or 'none'}")
+    if lifecycle_advice["action"] in ("update_needed", "create_candidate"):
+        lines.append(f"SKILL_LIFECYCLE_ADVICE ({lifecycle_advice['action']}): {lifecycle_advice['reason']}")
 
     return {
         "status": "success",
         "project_code": project_code,
         "recommended_skills": matched_skills,
         "skill_dependencies": dependencies,
+        "skill_lifecycle_advice": lifecycle_advice,
         "ontology_entities": ontology_entities,
         "hard_invariants": hard_invariants,
         "active_workflow": active_workflow,

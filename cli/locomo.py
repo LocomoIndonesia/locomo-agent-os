@@ -965,6 +965,26 @@ def main():
     p_s_rec.add_argument("--code", default=None, help="Kode unik project")
     p_s_get = skills_sub.add_parser("get", help="Baca isi lengkap skill")
     p_s_get.add_argument("slug", help="Slug skill")
+    p_s_get.add_argument("--code", default=None, help="Opsional: project_code untuk skill non-global")
+    p_s_create = skills_sub.add_parser("create", help="Buat WikiSkill / LLM prompt skill baru")
+    p_s_create.add_argument("slug", help="Slug skill (lowercase)")
+    p_s_create.add_argument("--title", required=True, help="Judul skill")
+    p_s_create.add_argument("--content", required=True, help="Konten Markdown / prompt_template")
+    p_s_create.add_argument("--description", default="")
+    p_s_create.add_argument("--category", default="general")
+    p_s_create.add_argument("--type", dest="skill_type", default="instructional")
+    p_s_create.add_argument("--code", default=None, help="Project code (jika diisi, default non-global)")
+    p_s_create.add_argument("--global", dest="is_global", action="store_true", default=None)
+    p_s_upd = skills_sub.add_parser("update", help="Update WikiSkill yang sudah ada")
+    p_s_upd.add_argument("slug", help="Slug skill")
+    p_s_upd.add_argument("--title", default=None)
+    p_s_upd.add_argument("--content", default=None)
+    p_s_upd.add_argument("--description", default=None)
+    p_s_upd.add_argument("--active", dest="is_active", choices=["true", "false"], default=None)
+    p_s_exec = skills_sub.add_parser("execute", help="Jalankan LLM skill (prompt_template/instructional)")
+    p_s_exec.add_argument("slug", help="Slug skill")
+    p_s_exec.add_argument("--code", default=None, help="Kode unik project")
+    p_s_exec.add_argument("--params", default="{}", help="JSON input_params")
     p_s_del = skills_sub.add_parser("delete", help="Hapus skill dari WikiSkills")
     p_s_del.add_argument("slug", help="Slug skill")
     p_s_ingest = skills_sub.add_parser("ingest", help="Sinkronkan skills/library ke PostgreSQL")
@@ -1003,7 +1023,7 @@ def main():
 def skills_cmd(args):
     action = getattr(args, "skills_action", None)
     if not action:
-        print("Gunakan: locomo skills {search|recommend|get|delete|ingest} ...")
+        print("Gunakan: locomo skills {search|recommend|get|create|update|execute|delete|ingest} ...")
         sys.exit(2)
     if action == "search":
         qs = f"q={urllib.parse.quote(args.query)}&limit={args.limit}"
@@ -1019,7 +1039,55 @@ def skills_cmd(args):
             method="POST",
         )
     elif action == "get":
-        req = urllib.request.Request(f"{GATEWAY_URL}/skills/{urllib.parse.quote(args.slug)}", headers=_auth_headers())
+        qs = f"?project_code={urllib.parse.quote(args.code)}" if args.code else ""
+        req = urllib.request.Request(f"{GATEWAY_URL}/skills/{urllib.parse.quote(args.slug)}{qs}", headers=_auth_headers())
+    elif action == "create":
+        body = {
+            "slug": args.slug,
+            "title": args.title,
+            "content": args.content,
+            "description": args.description,
+            "category": args.category,
+            "skill_type": args.skill_type,
+            "project_code": args.code,
+            "agent_name": "locomo-cli",
+        }
+        if args.is_global is not None:
+            body["is_global"] = True
+        req = urllib.request.Request(
+            f"{GATEWAY_URL}/skills",
+            data=json.dumps(body).encode("utf-8"),
+            headers=_auth_headers({"Content-Type": "application/json"}),
+            method="POST",
+        )
+    elif action == "update":
+        body = {"agent_name": "locomo-cli"}
+        if args.title is not None:
+            body["title"] = args.title
+        if args.content is not None:
+            body["content"] = args.content
+        if args.description is not None:
+            body["description"] = args.description
+        if args.is_active is not None:
+            body["is_active"] = args.is_active == "true"
+        req = urllib.request.Request(
+            f"{GATEWAY_URL}/skills/{urllib.parse.quote(args.slug)}",
+            data=json.dumps(body).encode("utf-8"),
+            headers=_auth_headers({"Content-Type": "application/json"}),
+            method="PUT",
+        )
+    elif action == "execute":
+        code = args.code or get_current_project_code()
+        req = urllib.request.Request(
+            f"{GATEWAY_URL}/skills/{urllib.parse.quote(args.slug)}/execute",
+            data=json.dumps({
+                "project_code": code,
+                "input_params": json.loads(args.params or "{}"),
+                "agent_name": "locomo-cli",
+            }).encode("utf-8"),
+            headers=_auth_headers({"Content-Type": "application/json"}),
+            method="POST",
+        )
     elif action == "delete":
         req = urllib.request.Request(f"{GATEWAY_URL}/skills/{urllib.parse.quote(args.slug)}", headers=_auth_headers(), method="DELETE")
     elif action == "ingest":

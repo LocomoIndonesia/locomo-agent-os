@@ -137,9 +137,11 @@ def gather_project_context(
                 top_skills=2,
                 include_excerpt=True,
                 workspace_path=project_dir,
+                tech_stack=context_data.get("tech_stack") or None,
             )
             context_data["recommended_skills"] = rec.get("recommended_skills") or []
             context_data["ontology_entities"] = rec.get("ontology_entities") or []
+            context_data["skill_lifecycle_advice"] = rec.get("skill_lifecycle_advice") or {}
             proactive_block = rec.get("proactive_prompt_block") or ""
         except Exception as exc:
             logger.debug("proactive skill injection skipped in context_engine: %s", exc)

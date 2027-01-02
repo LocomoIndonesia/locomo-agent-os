@@ -1,5 +1,8 @@
--- migrate_v12_8_skills_smart_brain.sql — Smart Brain (WikiSkills CRUD + AD-015 embedding_v2)
--- Safe & idempotent: drops legacy NOT NULL on 1536-dim embedding so AD-015 1024-dim inserts succeed without dummy zero vectors.
+-- migrate_v12_8_skills_smart_brain.sql — Smart Brain (WikiSkills CRUD + AD-015 embedding_v2 + lifecycle)
+-- Safe & idempotent: drops legacy NOT NULL on 1536-dim embedding and adds is_active lifecycle flag.
+
+ALTER TABLE wiki_skills
+  ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;
 
 ALTER TABLE wiki_skill_embeddings
   ALTER COLUMN embedding DROP NOT NULL;

@@ -243,20 +243,26 @@ def install_mcp(app, api):
                 "limit": args.get("limit", 3),
                 "category": args.get("category"),
                 "project_code": args.get("project_code"),
+                "skill_type": args.get("skill_type"),
+                "threshold": args.get("threshold", 0.45),
             }
         elif name == "get_skill_details":
-            fn, positional, kwargs = api["api_get_skill_details"], [args["slug"]], {}
+            fn, positional, kwargs = api["api_get_skill_details"], [args["slug"]], {
+                "project_code": args.get("project_code"),
+            }
         elif name == "upsert_wiki_skill":
             from fastapi import HTTPException as _HTTPException
             slug_val = args["slug"]
             try:
-                api["api_get_skill_details"](slug_val)
+                api["api_get_skill_details"](slug_val, project_code=args.get("project_code"))
                 u_args = {k: v for k, v in args.items() if k != "slug"}
                 u_args.setdefault("agent_name", _resolve_mcp_agent_name())
                 fn, positional, kwargs = api["api_update_skill"], [slug_val], {
                     "payload": api["SkillUpdatePayload"](**u_args),
                 }
-            except _HTTPException:
+            except _HTTPException as exc:
+                if exc.status_code != 404:
+                    raise
                 c_args = dict(args)
                 c_args.setdefault("agent_name", _resolve_mcp_agent_name())
                 fn, positional, kwargs = api["api_create_skill"], [], {

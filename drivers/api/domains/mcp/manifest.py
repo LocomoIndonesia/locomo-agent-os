@@ -347,6 +347,8 @@ MCP_MANIFEST = {
                     "q": {"type": "string"},
                     "project_code": {"type": "string"},
                     "category": {"type": "string"},
+                    "skill_type": {"type": "string", "enum": ["script", "api_call", "prompt_template", "composite", "instructional"]},
+                    "threshold": {"type": "number", "default": 0.45},
                     "limit": {"type": "integer", "default": 3}
                 },
                 "required": ["q"]
@@ -357,7 +359,10 @@ MCP_MANIFEST = {
             "description": "Membaca isi lengkap WikiSkill (Tier 2 Markdown) beserta dependensinya berdasarkan slug",
             "inputSchema": {
                 "type": "object",
-                "properties": {"slug": {"type": "string"}},
+                "properties": {
+                    "slug": {"type": "string"},
+                    "project_code": {"type": "string"}
+                },
                 "required": ["slug"]
             }
         },
@@ -375,7 +380,8 @@ MCP_MANIFEST = {
                     "skill_type": {"type": "string", "enum": ["script", "api_call", "prompt_template", "composite", "instructional"], "default": "instructional"},
                     "tags": {"type": "array", "items": {"type": "string"}},
                     "project_code": {"type": "string"},
-                    "is_global": {"type": "boolean", "default": True}
+                    "is_global": {"type": "boolean"},
+                    "is_active": {"type": "boolean"}
                 },
                 "required": ["slug", "title", "content"]
             }

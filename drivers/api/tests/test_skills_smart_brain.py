@@ -73,7 +73,7 @@ class TestSkillsSmartBrain(unittest.TestCase):
                 fetchone_seq=[
                     ("uuid-1", "Demo Skill", "Helps with TDD", "testing", "prompt_template", "any",
                      {}, {}, None, [], 1, True, None, ["tdd"], "## The Iron Law\nWrite failing test first.",
-                     skills_service.compute_content_hash("## The Iron Law\nWrite failing test first.")),
+                     skills_service.compute_content_hash("## The Iron Law\nWrite failing test first."), True),
                     (2, "2027-01-02T01:00:00"),
                 ]
             )
@@ -192,7 +192,7 @@ class TestSkillsSmartBrain(unittest.TestCase):
                 "auth_method": "principal_token",
             }
             req_ok = SimpleNamespace(headers={"X-Agent-Name": "antigravity"}, state=SimpleNamespace(principal=admin_p))
-            conn, _ = _mock_conn(fetchone_seq=[("id-1", "Review Prompt", "prompt_template", "Review {{target}}", True, None)])
+            conn, _ = _mock_conn(fetchone_seq=[("id-1", "Review Prompt", "prompt_template", "Review {{target}}", True, None, True, {})])
             with (
                 patch.object(skills_router, "db_connection", return_value=conn),
                 patch.object(skills_router, "recommend_proactive_context", return_value={"proactive_prompt_block": "ctx", "ontology_entities": []}),
@@ -225,6 +225,93 @@ class TestSkillsSmartBrain(unittest.TestCase):
         self.assertEqual(len(core), 10)
         self.assertTrue({"recommend_proactive_context", "search_skills", "get_skill_details", "rate_skill_execution"}.issubset(orch))
         self.assertTrue({"upsert_wiki_skill", "delete_wiki_skill", "execute_llm_skill"}.issubset(full))
+
+    def test_lifecycle_advice_project_boost_and_isolation(self):
+        # 1. create_candidate when nothing meets threshold
+        conn_empty, _ = _mock_conn(fetchall_seq=[[], []])
+        rec_empty = skills_brain.recommend_proactive_context(
+            conn=conn_empty,
+            project_code="proj-a",
+            intent_text="obscure unmatched task",
+            locomo_home="/tmp",
+            embedding_vector=[0.1] * 1024,
+            include_ontology=False,
+        )
+        self.assertEqual(rec_empty["skill_lifecycle_advice"]["action"], "create_candidate")
+
+        # 2. Healthy project-scoped skill beats equal-similarity global skill
+        conn_rank, _ = _mock_conn(
+            fetchall_seq=[
+                [
+                    ("id-g", "global-helper", "Global Helper", "Generic", "general",
+                     "instructional", "any", 5, 0, "Global body", 0.80, True, None, ["python"]),
+                    ("id-p", "proj-helper", "Project Helper", "Specific", "general",
+                     "instructional", "python", 5, 0, "Project body", 0.80, False, "proj-a", ["python"]),
+                ],
+                [],
+            ]
+        )
+        rec_rank = skills_brain.recommend_proactive_context(
+            conn=conn_rank,
+            project_code="proj-a",
+            intent_text="python helper",
+            locomo_home="/tmp",
+            embedding_vector=[0.1] * 1024,
+            include_ontology=False,
+            tech_stack={"language": "python"},
+        )
+        self.assertEqual(rec_rank["recommended_skills"][0]["slug"], "proj-helper")
+        self.assertEqual(rec_rank["recommended_skills"][0]["scope"], "project")
+        self.assertEqual(rec_rank["skill_lifecycle_advice"]["action"], "use")
+
+        # 2b. Degraded top skill triggers update_needed
+        conn_deg, _ = _mock_conn(
+            fetchall_seq=[
+                [
+                    ("id-p", "proj-failing", "Failing Skill", "Needs fix", "general",
+                     "instructional", "python", 0, 4, "Broken body", 0.85, False, "proj-a", ["python"]),
+                ],
+                [],
+            ]
+        )
+        rec_deg = skills_brain.recommend_proactive_context(
+            conn=conn_deg,
+            project_code="proj-a",
+            intent_text="python helper",
+            locomo_home="/tmp",
+            embedding_vector=[0.1] * 1024,
+            include_ontology=False,
+        )
+        self.assertEqual(rec_deg["skill_lifecycle_advice"]["action"], "update_needed")
+
+        # 3. create_skill with project_code defaults is_global=False
+        conn_c, cur_c = _mock_conn(fetchone_seq=[None, ("uuid-p", 1, "2027-01-02")])
+        with patch.object(skills_service, "fetch_embedding_from_ollama", return_value=[0.01] * 1024):
+            res_c = skills_service.create_skill(
+                conn_c,
+                {
+                    "slug": "proj-only-skill",
+                    "title": "Proj Only",
+                    "content": "Private workflow",
+                    "project_code": "proj-a",
+                },
+                actor="antigravity",
+                locomo_home="/tmp",
+            )
+        self.assertFalse(res_c["is_global"])
+        self.assertEqual(res_c["project_code"], "proj-a")
+
+        # 4. GET /skills/{slug} blocks cross-project access for private skill
+        conn_g, _ = _mock_conn(
+            fetchone_seq=[(
+                "id-p", "proj-only-skill", "Proj Only", "Desc", "general", "antigravity",
+                1, [], "Body", 0, 0, "2027-01-02", "instructional", "any", {}, {}, False, "proj-a", True,
+            )]
+        )
+        with patch.object(skills_router, "db_connection", return_value=conn_g):
+            with self.assertRaises(HTTPException) as ctx:
+                skills_router.api_get_skill_details("proj-only-skill", project_code="proj-b")
+            self.assertEqual(ctx.exception.status_code, 403)
 
 
 if __name__ == "__main__":

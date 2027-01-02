@@ -17,6 +17,7 @@ Endpoints:
 
 from __future__ import annotations
 
+import json
 import os
 import time
 from typing import Optional
@@ -111,7 +112,7 @@ def api_search_skills(
     category: Optional[str] = None,
     project_code: Optional[str] = None,
     skill_type: Optional[str] = None,
-    threshold: float = Query(0.3, description="Batas minimum cosine similarity"),
+    threshold: float = Query(0.45, description="Batas minimum cosine similarity"),
 ):
     """Pencarian semantik berbasis Vektor HNSW (AD-015: 1024-dimensi) + scope & reliability."""
     emb = fetch_embedding_from_ollama(q)
@@ -121,7 +122,7 @@ def api_search_skills(
             detail="Gagal menghasilkan embedding dari Ollama lokal. Pastikan container ollama-local aktif.",
         )
 
-    filters = ["wse.embedding_v2 IS NOT NULL"]
+    filters = ["wse.embedding_v2 IS NOT NULL", "COALESCE(ws.is_active, TRUE) = TRUE"]
     params: list = [emb]
     if category:
         filters.append("ws.category = %s")
@@ -161,8 +162,11 @@ def api_search_skills(
         if sim >= threshold:
             s_cnt = int(r[6] or 0)
             f_cnt = int(r[7] or 0)
+            is_global = bool(r[10])
+            owner_proj = r[9]
             reliability = (s_cnt + 1.0) / (s_cnt + f_cnt + 2.0)
-            rank_score = sim * 0.85 + reliability * 0.15
+            project_boost = 0.08 if (project_code and not is_global and owner_proj == project_code) else 0.0
+            rank_score = min(1.0, sim * 0.85 + reliability * 0.15 + project_boost)
             results.append({
                 "slug": r[0],
                 "title": r[1],
@@ -173,8 +177,9 @@ def api_search_skills(
                 "success_count": s_cnt,
                 "failure_count": f_cnt,
                 "skill_type": r[8] or "instructional",
-                "project_code": r[9],
-                "is_global": bool(r[10]),
+                "project_code": owner_proj,
+                "is_global": is_global,
+                "scope": "global" if is_global else "project",
                 "similarity": round(sim, 4),
                 "reliability": round(reliability, 4),
                 "rank_score": round(rank_score, 4),
@@ -199,14 +204,21 @@ def api_recommend_proactive_skills(payload: ProactiveRecommendPayload, request: 
             threshold=payload.threshold,
             include_ontology=payload.include_ontology,
             include_excerpt=payload.include_excerpt,
+            tech_stack=payload.tech_stack,
         )
 
 
 @router.get("/catalog/all")
-def api_list_skill_catalog(category: Optional[str] = None, project_code: Optional[str] = None):
+def api_list_skill_catalog(
+    category: Optional[str] = None,
+    project_code: Optional[str] = None,
+    include_inactive: bool = False,
+):
     """Menampilkan seluruh katalog skill yang terindeks di sistem."""
     filters = []
     params: list = []
+    if not include_inactive:
+        filters.append("COALESCE(ws.is_active, TRUE) = TRUE")
     if category:
         filters.append("ws.category = %s")
         params.append(category)
@@ -222,7 +234,7 @@ def api_list_skill_catalog(category: Optional[str] = None, project_code: Optiona
                 SELECT ws.slug, ws.title, ws.category, ws.source_agent, ws.version,
                        ws.success_count, ws.failure_count,
                        CASE WHEN wse.embedding_v2 IS NOT NULL THEN TRUE ELSE FALSE END AS is_embedded,
-                       ws.skill_type, ws.project_code, ws.is_global
+                       ws.skill_type, ws.project_code, ws.is_global, COALESCE(ws.is_active, TRUE)
                 FROM wiki_skills ws
                 LEFT JOIN wiki_skill_embeddings wse ON ws.id = wse.skill_id
                 {where_sql}
@@ -245,6 +257,7 @@ def api_list_skill_catalog(category: Optional[str] = None, project_code: Optiona
             "skill_type": r[8] or "instructional",
             "project_code": r[9],
             "is_global": bool(r[10]),
+            "is_active": bool(r[11]),
         }
         for r in rows
     ]
@@ -252,7 +265,7 @@ def api_list_skill_catalog(category: Optional[str] = None, project_code: Optiona
 
 
 @router.get("/{slug}")
-def api_get_skill_details(slug: str):
+def api_get_skill_details(slug: str, project_code: Optional[str] = None):
     """Mengambil isi instruksi lengkap markdown (Tier 2) dan dependensi skill."""
     safe_slug = validate_skill_slug(slug)
     with db_connection(register=False) as conn:
@@ -261,7 +274,8 @@ def api_get_skill_details(slug: str):
                 """
                 SELECT id, slug, title, description, category, source_agent, version,
                        tags, content, success_count, failure_count, updated_at,
-                       skill_type, runtime, input_schema, output_schema, is_global, project_code
+                       skill_type, runtime, input_schema, output_schema, is_global, project_code,
+                       COALESCE(is_active, TRUE)
                 FROM wiki_skills
                 WHERE slug = %s;
                 """,
@@ -270,6 +284,8 @@ def api_get_skill_details(slug: str):
             row = cur.fetchone()
             if not row:
                 raise HTTPException(status_code=404, detail=f"Skill '{safe_slug}' tidak ditemukan di WikiSkill.")
+            if not bool(row[16]) and row[17] and row[17] != project_code:
+                raise HTTPException(status_code=403, detail=f"Skill '{safe_slug}' terikat ke project '{row[17]}'.")
 
             cur.execute(
                 """
@@ -301,6 +317,7 @@ def api_get_skill_details(slug: str):
         "output_schema": row[15] or {},
         "is_global": bool(row[16]),
         "project_code": row[17],
+        "is_active": bool(row[18]),
         "dependencies": deps,
     }
 
@@ -309,10 +326,18 @@ def api_get_skill_details(slug: str):
 def api_update_skill(slug: str, payload: SkillUpdatePayload, request: Request):
     """Update WikiSkill metadata/content, auto-increment version, and re-embed if intent changed."""
     actor = _resolve_agent_name(request, payload.agent_name)
-    _policy_check(request, "skills.update", "memory.write", payload.project_code, agent_name=actor)
+    safe_slug = validate_skill_slug(slug)
     patch = payload.model_dump(exclude_unset=True)
     with db_connection() as conn:
-        return update_skill(conn, slug, patch, actor=actor, locomo_home=settings.LOCOMO_HOME)
+        scope_proj = payload.project_code
+        if scope_proj is None:
+            with conn.cursor() as cur:
+                cur.execute("SELECT project_code FROM wiki_skills WHERE slug = %s;", (safe_slug,))
+                found = cur.fetchone()
+                if found:
+                    scope_proj = found[0]
+        _policy_check(request, "skills.update", "memory.write", scope_proj, agent_name=actor)
+        return update_skill(conn, safe_slug, patch, actor=actor, locomo_home=settings.LOCOMO_HOME)
 
 
 @router.delete("/{slug}")
@@ -322,9 +347,16 @@ def api_delete_skill(
     remove_disk_file: bool = Query(default=False, description="Hapus juga folder skills/library/<slug>"),
 ):
     """Delete WikiSkill from PostgreSQL (cascades embeddings, dependencies & executions)."""
-    _policy_check(request, "skills.delete", "memory.write", None)
+    safe_slug = validate_skill_slug(slug)
     with db_connection(register=False) as conn:
-        return delete_skill(conn, slug, locomo_home=settings.LOCOMO_HOME, remove_disk_file=remove_disk_file)
+        scope_proj = None
+        with conn.cursor() as cur:
+            cur.execute("SELECT project_code FROM wiki_skills WHERE slug = %s;", (safe_slug,))
+            found = cur.fetchone()
+            if found:
+                scope_proj = found[0]
+        _policy_check(request, "skills.delete", "memory.write", scope_proj)
+        return delete_skill(conn, safe_slug, locomo_home=settings.LOCOMO_HOME, remove_disk_file=remove_disk_file)
 
 
 @router.post("/{slug}/rate")
@@ -336,11 +368,13 @@ def api_rate_skill_execution(slug: str, payload: SkillRatePayload, request: Requ
 
     with db_connection(register=False) as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT id FROM wiki_skills WHERE slug = %s;", (safe_slug,))
+            cur.execute("SELECT id, is_global, project_code FROM wiki_skills WHERE slug = %s;", (safe_slug,))
             row = cur.fetchone()
             if not row:
                 raise HTTPException(status_code=404, detail=f"Skill '{safe_slug}' tidak ditemukan.")
-            skill_id = row[0]
+            skill_id, is_global, owner_proj = row
+            if not bool(is_global) and owner_proj and owner_proj != payload.project_code:
+                raise HTTPException(status_code=403, detail=f"Skill '{safe_slug}' terikat ke project '{owner_proj}'.")
 
             cur.execute(
                 """
@@ -373,19 +407,28 @@ def api_execute_llm_skill(slug: str, payload: SkillExecutePayload, request: Requ
     with db_connection() as conn:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT id, title, skill_type, content, is_global, project_code FROM wiki_skills WHERE slug = %s;",
+                "SELECT id, title, skill_type, content, is_global, project_code, COALESCE(is_active, TRUE), input_schema FROM wiki_skills WHERE slug = %s;",
                 (safe_slug,),
             )
             row = cur.fetchone()
             if not row:
                 raise HTTPException(status_code=404, detail=f"Skill '{safe_slug}' tidak ditemukan.")
-            skill_id, title, skill_type, content, is_global, owner_proj = row
+            skill_id, title, skill_type, content, is_global, owner_proj, is_active, input_schema = row
+            if not bool(is_active):
+                raise HTTPException(status_code=409, detail=f"Skill '{safe_slug}' sedang dinonaktifkan (is_active=false).")
             if not is_global and owner_proj and owner_proj != payload.project_code:
                 raise HTTPException(status_code=403, detail=f"Skill '{safe_slug}' terikat ke project '{owner_proj}'.")
             if skill_type not in ("prompt_template", "instructional"):
                 raise HTTPException(
                     status_code=422,
                     detail=f"Skill bertipe '{skill_type}' tidak dieksekusi langsung sebagai LLM prompt skill.",
+                )
+            required_keys = (input_schema or {}).get("required") or []
+            missing_keys = [k for k in required_keys if k not in (payload.input_params or {})]
+            if missing_keys:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Parameter wajib input_params belum lengkap: {', '.join(missing_keys)}",
                 )
 
         # Safe placeholder substitution without str.format() attribute access gadget
@@ -430,7 +473,7 @@ def api_execute_llm_skill(slug: str, payload: SkillExecutePayload, request: Requ
                 """,
                 (
                     skill_id, safe_slug, payload.project_code, actor,
-                    __import__("json").dumps(payload.input_params or {}),
+                    json.dumps(payload.input_params or {}),
                     out_summary, ok, err_msg, duration_ms,
                 ),
             )
