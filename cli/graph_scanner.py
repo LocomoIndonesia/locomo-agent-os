@@ -16,7 +16,8 @@ IGNORED_DIRS: Set[str] = {
     ".git", ".svn", ".hg", "node_modules", "vendor", "venv", ".venv", "env",
     "__pycache__", ".pytest_cache", ".mypy_cache", "dist", "build", "target",
     "bin", "obj", ".next", ".nuxt", ".output", "coverage", ".idea", ".vscode",
-    ".locomo.agent", ".antigravity",
+    ".locomo.agent", ".antigravity", ".agents", ".docs", ".db-migrations",
+    ".reports", ".scratch", ".locomo-cache",
 }
 
 SOURCE_EXTS: Set[str] = {".py", ".ts", ".tsx", ".js", ".jsx", ".php", ".cs", ".go", ".sql"}

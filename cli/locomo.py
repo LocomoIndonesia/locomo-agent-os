@@ -871,6 +871,7 @@ def ensure_cmd(args):
         print(f"[✓] Pointer & AGENTS.md sudah mutakhir (v{gw_version}, no-op).")
 
     # Proactive Host-Side Graphify Scan & Push -> Apache AGE (works for Windows/WSL external paths)
+    _ensure_workspace_gitignore(target_path)
     g_res = _proactive_graph_scan_push(target_path, project_code, force=False)
     if g_res and g_res.get("status") == "ingested":
         print(f"[✓] Graphify (Host->AGE): symbols={g_res.get('symbol_count', 0)}, edges={g_res.get('edge_count', 0)}")
@@ -1171,6 +1172,28 @@ def capabilities_cmd(args):
             sys.exit(1)
 
     print(json.dumps(res, indent=2, ensure_ascii=False))
+
+
+def _ensure_workspace_gitignore(target_path: str) -> None:
+    """Ensure transient Locomo workspace folders (.scratch/, .locomo-cache/) are ignored in git."""
+    if not os.path.isdir(os.path.join(target_path, ".git")):
+        return
+    gi_path = os.path.join(target_path, ".gitignore")
+    try:
+        existing = ""
+        if os.path.exists(gi_path):
+            with open(gi_path, "r", encoding="utf-8", errors="ignore") as f:
+                existing = f.read()
+        lines = {ln.strip() for ln in existing.splitlines()}
+        missing = [pat for pat in (".scratch/", ".locomo-cache/") if pat not in lines and pat.rstrip("/") not in lines]
+        if not missing:
+            return
+        sep = "" if (not existing or existing.endswith("\n")) else "\n"
+        block = f"{sep}\n# Locomo Agent OS Workspace Contract\n" + "\n".join(missing) + "\n"
+        with open(gi_path, "a", encoding="utf-8") as f:
+            f.write(block)
+    except Exception:
+        pass
 
 
 def _proactive_graph_scan_push(target_path: str, project_code: str, force: bool = False) -> Optional[Dict[str, Any]]:
