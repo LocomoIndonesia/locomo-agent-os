@@ -174,13 +174,24 @@ def discover_packs(
     return found
 
 
+def _is_world_writable(path: Path) -> bool:
+    if os.name == "nt":
+        return False
+    try:
+        return bool(path.stat().st_mode & 0o002)
+    except OSError:
+        return True
+
+
 def _inject_pack_paths(pack_dir: Path) -> None:
+    if _is_world_writable(pack_dir):
+        return
     for rel in ("lib", "src"):
         candidate = pack_dir / rel
-        if candidate.is_dir() and _safe_within(pack_dir, candidate):
+        if candidate.is_dir() and _safe_within(pack_dir, candidate) and not _is_world_writable(candidate):
             resolved = str(candidate.resolve())
             if resolved not in sys.path:
-                sys.path.insert(0, resolved)
+                sys.path.append(resolved)
 
 
 def _import_target(pack: DiscoveredPack, spec: str) -> Optional[Callable[..., Any]]:
@@ -231,6 +242,11 @@ def resolve_capability(
         if capability not in pack.capabilities:
             continue
         if ext_low and pack.supported_extensions and ext_low not in pack.supported_extensions:
+            continue
+        if _is_world_writable(pack.pack_dir):
+            continue
+        lock_res = verify_pack_lockfile(pack)
+        if not lock_res.get("ok", False):
             continue
         if verify_health:
             hc = run_healthcheck(pack)

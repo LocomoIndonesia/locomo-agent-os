@@ -230,7 +230,7 @@ def sync_code_graph_to_age(
         if (src_file, target_name) in sym_by_file_name:
             return sym_by_file_name[(src_file, target_name)]
         exact = sym_by_name.get(target_name)
-        if exact:
+        if exact and len(exact) == 1:
             return exact[0]
         short = sym_by_short.get(target_name)
         if short and len(short) == 1:
