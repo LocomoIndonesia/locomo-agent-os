@@ -241,8 +241,10 @@ def sync_code_graph_to_age(
     inherit_rows: List[Dict[str, Any]] = []
     call_rows: List[Dict[str, Any]] = []
     asset_rows: List[Dict[str, Any]] = []
+    route_rows: List[Dict[str, Any]] = []
     seen_calls: set[tuple[str, str]] = set()
     seen_assets: set[tuple[str, str]] = set()
+    seen_routes: set[tuple[str, str, str]] = set()
     for e in edges:
         etype = str(e.get("type") or "").upper()
         src_file = str(e.get("source_file") or "").strip()
@@ -299,6 +301,25 @@ def sync_code_graph_to_age(
                         call_rows.append({
                             "src_ckey": src_ckey,
                             "dst_ckey": dst_ckey,
+                            "line": int(e.get("line") or 0),
+                            "project_code": safe_code,
+                            "workspace_code": ws_code,
+                        })
+        elif etype == "ROUTES_TO":
+            target_sym = str(e.get("target_symbol") or "").strip()
+            http_method = str(e.get("http_method") or "").upper().strip()
+            route_path = str(e.get("route_path") or "").strip()
+            if target_sym and http_method:
+                dst_ckey = _resolve_target_sym(src_file, target_sym)
+                if dst_ckey:
+                    rkey = (http_method, route_path, dst_ckey)
+                    if rkey not in seen_routes:
+                        seen_routes.add(rkey)
+                        route_rows.append({
+                            "src_fkey": src_fkey,
+                            "dst_ckey": dst_ckey,
+                            "http_method": http_method,
+                            "route_path": route_path,
                             "line": int(e.get("line") or 0),
                             "project_code": safe_code,
                             "workspace_code": ws_code,
@@ -434,6 +455,22 @@ def sync_code_graph_to_age(
                     r.project_code = row.project_code
                 """,
                 {"digest": digest, "batch": batch},
+                columns=(("r", "agtype"),),
+            )
+
+        # 5d. ROUTES_TO edges (File -> handler Symbol with HTTP method & route path)
+        for batch in _chunked(route_rows):
+            execute_cypher(
+                conn,
+                """
+                UNWIND $batch AS row
+                MATCH (src:File {canonical_key: row.src_fkey})
+                MATCH (dst:Symbol {canonical_key: row.dst_ckey})
+                MERGE (src)-[r:ROUTES_TO {http_method: row.http_method, route_path: row.route_path}]->(dst)
+                SET r.line = row.line,
+                    r.project_code = row.project_code
+                """,
+                {"batch": batch},
                 columns=(("r", "agtype"),),
             )
 
