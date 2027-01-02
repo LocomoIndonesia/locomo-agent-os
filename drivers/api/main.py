@@ -16,16 +16,13 @@ import logging
 logger = logging.getLogger(__name__)
 import asyncio
 import os
-from typing import Optional
 
-import psycopg2
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
-from pgvector.psycopg2 import register_vector
+from fastapi import FastAPI
 
 from core.config import settings
 from core.auth import assert_startup_auth_config, optional_api_key_middleware
 from core.database import get_db_connection, init_db_pool
+from core.startup_checks import run_legacy_startup_ddl_if_enabled, verify_embedding_v2_dimension
 from task_watchdog import watchdog_loop
 from graphify_daemon import graphify_daemon_loop
 from tools_registry import init_tools_registry
@@ -139,54 +136,18 @@ async def startup_event():
     init_db_pool()
 
     conn = get_db_connection(register=True)
-    cur = conn.cursor()
+    try:
+        # 2. Verifikasi read-only dimensi embedding kanonis (AD-015: embedding_v2 VECTOR(1024))
+        verify_embedding_v2_dimension(conn)
 
-    # Pastikan skema kolom dasar os_projects selalu mutakhir
-    for col_def in [
-        "ADD COLUMN IF NOT EXISTS wsl_path      TEXT",
-        "ADD COLUMN IF NOT EXISTS windows_path  TEXT",
-        "ADD COLUMN IF NOT EXISTS api_key_hash  TEXT",
-        "ADD COLUMN IF NOT EXISTS tech_stack    JSONB",
-        "ADD COLUMN IF NOT EXISTS last_agent    VARCHAR(100)",
-        "ADD COLUMN IF NOT EXISTS last_agent_at TIMESTAMP",
-        "DROP COLUMN IF EXISTS project_path"
-    ]:
-        try:
-            cur.execute(f"ALTER TABLE os_projects {col_def};")
-        except Exception as _exc:
-            logger.debug("ignored %s", _exc)
+        # 3. DDL startup legacy (opt-in via LOCOMO_AUTO_MIGRATE_ON_STARTUP; nonaktif di production)
+        run_legacy_startup_ddl_if_enabled(conn, os.path.dirname(__file__))
 
-    # Verifikasi dimensi embedding kanonis (AD-015: embedding_v2 VECTOR(1024))
-    emb_col = settings.EMBEDDING_COLUMN
-    cur.execute("""
-        SELECT a.atttypmod
-        FROM pg_attribute a
-        JOIN pg_class c ON c.oid = a.attrelid
-        JOIN pg_namespace n ON n.oid = c.relnamespace
-        WHERE n.nspname = 'public'
-          AND c.relname = 'cognitive_memories'
-          AND c.relkind = 'r'
-          AND a.attname = %s;
-    """, (emb_col,))
-    row = cur.fetchone()
-    if row and row[0] > 0 and row[0] != settings.EMBEDDING_DIM:
-        raise RuntimeError(f"Kolom {emb_col} berdimensi {row[0]}, standar {settings.EMBEDDING_DIM}. Migrasi diperlukan.")
-
-    conn.commit()
-    cur.close()
-
-    # Eksekusi migrasi task registry
-    task_sql_path = os.path.join(os.path.dirname(__file__), "task_registry.sql")
-    if os.path.exists(task_sql_path):
-        with open(task_sql_path, encoding="utf-8") as migration:
-            with conn.cursor() as migration_cursor:
-                migration_cursor.execute(migration.read())
-        conn.commit()
-
-    # Inisiasi Smart Dynamic Tools Registry & Worker Agents Registry
-    init_tools_registry(conn, settings.LOCOMO_HOME)
-    init_worker_agents_registry(conn, settings.LOCOMO_HOME)
-    conn.close()
+        # 4. Inisiasi Smart Dynamic Tools Registry & Worker Agents Registry
+        init_tools_registry(conn, settings.LOCOMO_HOME)
+        init_worker_agents_registry(conn, settings.LOCOMO_HOME)
+    finally:
+        conn.close()
 
     # Jalankan background loop
     asyncio.create_task(watchdog_loop(get_db_connection, _handle_stale_task))
