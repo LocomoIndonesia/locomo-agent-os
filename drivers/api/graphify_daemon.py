@@ -15,6 +15,7 @@ import sys
 import time
 import json
 import asyncio
+import re
 from datetime import datetime
 from typing import Dict, Any, List, Optional
 
@@ -165,7 +166,6 @@ def _recompile_project_context(project_code: str, project_dir: str, locomo_home:
 def _tokenize_focus(task_focus: Optional[str]) -> List[str]:
     if not task_focus:
         return []
-    import re
     return [t for t in re.findall(r"[A-Za-z0-9_]{2,}", task_focus.lower()) if len(t) >= 2]
 
 

@@ -278,11 +278,13 @@ def sync_code_graph_to_age(
                 UNWIND $batch AS row
                 MERGE (f:File {canonical_key: row.ckey})
                 SET f.path = row.path,
+                    f.is_external = false,
+                    f.sync_gen = $digest,
                     f.project_code = row.project_code,
                     f.workspace_code = row.workspace_code
                 MERGE (p)-[:CONTAINS_FILE]->(f)
                 """,
-                {"p_ckey": f"proj:{safe_code}", "batch": batch},
+                {"p_ckey": f"proj:{safe_code}", "digest": digest, "batch": batch},
                 columns=(("f", "agtype"),),
             )
 
@@ -298,11 +300,12 @@ def sync_code_graph_to_age(
                     s.kind = row.kind,
                     s.file = row.file,
                     s.line = row.line,
+                    s.sync_gen = $digest,
                     s.project_code = row.project_code,
                     s.workspace_code = row.workspace_code
                 MERGE (f)-[:DEFINES]->(s)
                 """,
-                {"batch": batch},
+                {"digest": digest, "batch": batch},
                 columns=(("s", "agtype"),),
             )
 
@@ -316,13 +319,14 @@ def sync_code_graph_to_age(
                 MERGE (dst:File {canonical_key: row.dst_fkey})
                 SET dst.path = coalesce(dst.path, row.module),
                     dst.is_external = coalesce(dst.is_external, true),
+                    dst.sync_gen = $digest,
                     dst.project_code = row.project_code,
                     dst.workspace_code = row.workspace_code
                 MERGE (src)-[r:IMPORTS]->(dst)
                 SET r.line = row.line,
                     r.project_code = row.project_code
                 """,
-                {"batch": batch},
+                {"digest": digest, "batch": batch},
                 columns=(("r", "agtype"),),
             )
 
@@ -339,6 +343,28 @@ def sync_code_graph_to_age(
                 {"batch": batch},
                 columns=(("src", "agtype"),),
             )
+
+        # 6. Prune stale Symbol/File vertices deleted since previous sync
+        execute_cypher(
+            conn,
+            """
+            MATCH (s:Symbol {project_code: $project_code})
+            WHERE coalesce(s.sync_gen, '') <> $digest
+            DETACH DELETE s
+            """,
+            {"project_code": safe_code, "digest": digest},
+            columns=(("s", "agtype"),),
+        )
+        execute_cypher(
+            conn,
+            """
+            MATCH (f:File {project_code: $project_code})
+            WHERE coalesce(f.sync_gen, '') <> $digest
+            DETACH DELETE f
+            """,
+            {"project_code": safe_code, "digest": digest},
+            columns=(("f", "agtype"),),
+        )
 
     _upsert_sync_state(
         conn,
@@ -574,7 +600,6 @@ def get_symbol_impact(
                         ("subclasses", "agtype"),
                     ),
                 )
-            if rows:
                 return {
                     "status": "success",
                     "engine": "apache_age",
@@ -663,43 +688,95 @@ def query_hybrid_graph_rag(
 
     memories: List[Dict[str, Any]] = []
     if include_memories and conn is not None:
+        query_vec: Optional[List[float]] = None
+        try:
+            from domains.cortex.router import generate_embedding
+            query_vec = generate_embedding(query)
+        except Exception:
+            query_vec = None
+
         try:
             with conn.cursor() as cur:
-                if effective_scope == "workspace":
-                    cur.execute(
-                        """
-                        SELECT m.id::text, m.project_code, m.memory_type, left(m.content, 300),
-                               ts_rank(to_tsvector('simple', coalesce(m.content, '')), plainto_tsquery('simple', %s)) AS rank
-                        FROM cognitive_memories m
-                        JOIN os_projects p ON p.project_code = m.project_code
-                        WHERE (m.project_code = %s OR p.parent_project_code = %s)
-                        ORDER BY rank DESC, m.created_at DESC
-                        LIMIT %s;
-                        """,
-                        (query, ctx["workspace_code"], ctx["workspace_code"], top_k),
-                    )
-                else:
-                    cur.execute(
-                        """
-                        SELECT id::text, project_code, memory_type, left(content, 300),
-                               ts_rank(to_tsvector('simple', coalesce(content, '')), plainto_tsquery('simple', %s)) AS rank
-                        FROM cognitive_memories
-                        WHERE project_code = %s
-                        ORDER BY rank DESC, created_at DESC
-                        LIMIT %s;
-                        """,
-                        (query, safe_code, top_k),
-                    )
-                memories = [
-                    {
-                        "id": r[0],
-                        "project_code": r[1],
-                        "memory_type": r[2],
-                        "content": r[3],
-                        "fts_rank": float(r[4] or 0.0),
-                    }
-                    for r in cur.fetchall()
-                ]
+                if query_vec is not None:
+                    vec_str = "[" + ",".join(f"{float(v):.8f}" for v in query_vec) + "]"
+                    if effective_scope == "workspace":
+                        cur.execute(
+                            """
+                            SELECT m.id::text, m.project_code, m.memory_type, left(m.content, 300),
+                                   (1.0 - (m.embedding_v2 <=> %s::vector)) AS vec_sim,
+                                   ts_rank(to_tsvector('simple', coalesce(m.content, '')), plainto_tsquery('simple', %s)) AS fts_rank
+                            FROM cognitive_memories m
+                            JOIN os_projects p ON p.project_code = m.project_code
+                            WHERE (m.project_code = %s OR p.parent_project_code = %s)
+                              AND m.embedding_v2 IS NOT NULL
+                            ORDER BY (1.0 - (m.embedding_v2 <=> %s::vector)) + (0.2 * ts_rank(to_tsvector('simple', coalesce(m.content, '')), plainto_tsquery('simple', %s))) DESC,
+                                     m.created_at DESC
+                            LIMIT %s;
+                            """,
+                            (vec_str, query, ctx["workspace_code"], ctx["workspace_code"], vec_str, query, top_k),
+                        )
+                    else:
+                        cur.execute(
+                            """
+                            SELECT id::text, project_code, memory_type, left(content, 300),
+                                   (1.0 - (embedding_v2 <=> %s::vector)) AS vec_sim,
+                                   ts_rank(to_tsvector('simple', coalesce(content, '')), plainto_tsquery('simple', %s)) AS fts_rank
+                            FROM cognitive_memories
+                            WHERE project_code = %s AND embedding_v2 IS NOT NULL
+                            ORDER BY (1.0 - (embedding_v2 <=> %s::vector)) + (0.2 * ts_rank(to_tsvector('simple', coalesce(content, '')), plainto_tsquery('simple', %s))) DESC,
+                                     created_at DESC
+                            LIMIT %s;
+                            """,
+                            (vec_str, query, safe_code, vec_str, query, top_k),
+                        )
+                    memories = [
+                        {
+                            "id": r[0],
+                            "project_code": r[1],
+                            "memory_type": r[2],
+                            "content": r[3],
+                            "vec_similarity": round(float(r[4] or 0.0), 4),
+                            "fts_rank": float(r[5] or 0.0),
+                        }
+                        for r in cur.fetchall()
+                    ]
+
+                if not memories:
+                    if effective_scope == "workspace":
+                        cur.execute(
+                            """
+                            SELECT m.id::text, m.project_code, m.memory_type, left(m.content, 300),
+                                   ts_rank(to_tsvector('simple', coalesce(m.content, '')), plainto_tsquery('simple', %s)) AS rank
+                            FROM cognitive_memories m
+                            JOIN os_projects p ON p.project_code = m.project_code
+                            WHERE (m.project_code = %s OR p.parent_project_code = %s)
+                            ORDER BY rank DESC, m.created_at DESC
+                            LIMIT %s;
+                            """,
+                            (query, ctx["workspace_code"], ctx["workspace_code"], top_k),
+                        )
+                    else:
+                        cur.execute(
+                            """
+                            SELECT id::text, project_code, memory_type, left(content, 300),
+                                   ts_rank(to_tsvector('simple', coalesce(content, '')), plainto_tsquery('simple', %s)) AS rank
+                            FROM cognitive_memories
+                            WHERE project_code = %s
+                            ORDER BY rank DESC, created_at DESC
+                            LIMIT %s;
+                            """,
+                            (query, safe_code, top_k),
+                        )
+                    memories = [
+                        {
+                            "id": r[0],
+                            "project_code": r[1],
+                            "memory_type": r[2],
+                            "content": r[3],
+                            "fts_rank": float(r[4] or 0.0),
+                        }
+                        for r in cur.fetchall()
+                    ]
         except Exception as exc:
             logger.debug("hybrid graphrag memory query skipped: %s", exc)
             try:
@@ -769,10 +846,38 @@ def get_focus_neighbors(
     symbols_data: Optional[Dict[str, Any]] = None,
     limit: int = 8,
 ) -> List[Dict[str, Any]]:
-    """Lightweight helper for Context Bundle: returns related imports/inherits for focus."""
+    """Lightweight helper for Context Bundle: queries Apache AGE when active, else symbols.json edges."""
     tokens = _tokenize(task_focus)
     if not tokens:
         return []
+    safe_limit = max(1, min(int(limit), 20))
+    if conn is not None and is_age_available(conn):
+        try:
+            safe_code = validate_db_project_code(project_code)
+            with age_session(conn, timeout_ms=1500):
+                age_hits = execute_cypher(
+                    conn,
+                    f"""
+                    UNWIND $tokens AS tok
+                    MATCH (s:Symbol {{project_code: $project_code}})
+                    WHERE toLower(s.name) CONTAINS tok
+                    OPTIONAL MATCH (f:File)-[:DEFINES]->(s)
+                    OPTIONAL MATCH (dep:File)-[:IMPORTS]->(f)
+                    RETURN s.name AS symbol, s.file AS file, collect(DISTINCT dep.path) AS dependent_files
+                    LIMIT {safe_limit}
+                    """,
+                    {"project_code": safe_code, "tokens": tokens[:5]},
+                    columns=(("symbol", "agtype"), ("file", "agtype"), ("dependent_files", "agtype")),
+                )
+            if age_hits:
+                return age_hits
+        except Exception as exc:
+            logger.debug("get_focus_neighbors AGE fallback: %s", exc)
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+
     data = symbols_data or {}
     edges = data.get("edges") or []
     hits: List[Dict[str, Any]] = []
@@ -782,7 +887,7 @@ def get_focus_neighbors(
         hay = f"{e.get('source_file', '')} {e.get('target_module', '')} {e.get('source_symbol', '')} {e.get('target_symbol', '')}".lower()
         if any(t in hay for t in tokens):
             hits.append(e)
-            if len(hits) >= limit:
+            if len(hits) >= safe_limit:
                 break
     return hits
 

@@ -183,6 +183,21 @@ class TestGraphifyAndGraphDB(unittest.TestCase):
             else:
                 os.environ["LOCOMO_POLICY_MODE"] = old
 
+    def test_mcp_exposes_graph_tools_and_keeps_core_at_10(self):
+        from domains.mcp.registry import build_mcp_api_registry
+        from domains.mcp.router import get_mcp_manifest
+
+        reg = build_mcp_api_registry()
+        for key in ("api_graph_status", "api_graph_sync", "api_graph_query", "api_graph_impact", "GraphQueryPayload", "GraphSyncPayload"):
+            self.assertIn(key, reg)
+
+        core = {t["name"] for t in get_mcp_manifest("core")["tools"]}
+        orch = {t["name"] for t in get_mcp_manifest("orchestrator")["tools"]}
+        full = {t["name"] for t in get_mcp_manifest("full")["tools"]}
+        self.assertEqual(len(core), 10)
+        self.assertTrue({"query_code_graph", "get_symbol_impact"}.issubset(orch))
+        self.assertTrue({"get_graph_status", "sync_code_graph", "query_code_graph", "get_symbol_impact"}.issubset(full))
+
 
 if __name__ == "__main__":
     unittest.main()

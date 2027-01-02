@@ -871,7 +871,7 @@ def api_list_projects():
     cur.execute("""
         SELECT project_code, project_name, wsl_path, windows_path, description, created_at,
                COALESCE(project_role, 'standalone'), parent_project_code, workspace_root,
-               COALESCE(context_boundary, '{}'::jsonb)
+               COALESCE(context_boundary, '{}'::jsonb), last_agent_at
         FROM os_projects
         ORDER BY project_code ASC
     """)
@@ -891,6 +891,7 @@ def api_list_projects():
             "parent_project_code": r[7],
             "workspace_root": r[8],
             "context_boundary": r[9] or {},
+            "last_agent_at": str(r[10]) if r[10] else None,
         })
     return {"status": "success", "count": len(projects), "projects": projects}
 

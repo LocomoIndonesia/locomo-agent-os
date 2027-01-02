@@ -956,7 +956,7 @@ def push_project_graph(project_code: str, data: GraphPushPayload, request: Reque
     try:
         from domains.events.service import emit_event
         emit_event(
-            project_code=project_code,
+            project_code=safe_code,
             event_type="GRAPH_UPDATED",
             action="HYBRID_GRAPH_PUSH",
             payload={"commit_sha": data.commit_sha, "symbol_count": symbol_count, "repo_map_bytes": len(data.repo_map.encode("utf-8"))},
@@ -967,7 +967,7 @@ def push_project_graph(project_code: str, data: GraphPushPayload, request: Reque
 
     return {
         "status": "success",
-        "project_code": project_code,
+        "project_code": safe_code,
         "repo_map_bytes": len(data.repo_map.encode("utf-8")),
         "symbol_count": symbol_count,
         "commit_sha": data.commit_sha,

@@ -81,6 +81,8 @@ _PROFILE_TOOLS = {
         "complete_task",
         "list_active_tasks",
         "list_projects",
+        "query_code_graph",
+        "get_symbol_impact",
     },
 }
 
@@ -138,8 +140,12 @@ def install_mcp(app, api):
         "registry_discover_tools": ("api_discover_tools", "ToolDiscoverPayload"),
         "registry_invoke_tool": ("api_invoke_tool", "ToolInvokePayload"),
     }
-    read_only = {"get_cortex_state", "query_memory", "get_memory_status", "list_worker_agents", "lookup_symbol", "list_active_tasks", "list_projects", "registry_list_services", "registry_discover_tools"}
-    non_destructive = read_only | {"ensure_project_context", "get_repo_map"}
+    read_only = {
+        "get_cortex_state", "query_memory", "get_memory_status", "list_worker_agents",
+        "lookup_symbol", "list_active_tasks", "list_projects", "registry_list_services",
+        "registry_discover_tools", "get_graph_status", "query_code_graph", "get_symbol_impact",
+    }
+    non_destructive = read_only | {"ensure_project_context", "get_repo_map", "sync_code_graph"}
 
     @server.list_tools()
     async def list_tools():
@@ -195,6 +201,30 @@ def install_mcp(app, api):
             fn, positional, kwargs = api["api_list_services"], [], {
                 "service_kind": args.get("service_kind"),
                 "status": args.get("status"),
+            }
+        elif name == "get_graph_status":
+            fn, positional, kwargs = api["api_graph_status"], [], {
+                "project_code": args.get("project_code"),
+            }
+        elif name == "get_symbol_impact":
+            fn, positional, kwargs = api["api_graph_impact"], [], {
+                "project_code": args["project_code"],
+                "symbol_name": args["symbol_name"],
+                "max_hops": args.get("max_hops", 2),
+            }
+        elif name == "query_code_graph":
+            q_args = {k: v for k, v in args.items() if k != "project_code"}
+            q_args.setdefault("agent_name", _resolve_mcp_agent_name())
+            fn, positional, kwargs = api["api_graph_query"], [], {
+                "project_code": args["project_code"],
+                "data": api["GraphQueryPayload"](**q_args),
+            }
+        elif name == "sync_code_graph":
+            s_args = {k: v for k, v in args.items() if k != "project_code"}
+            s_args.setdefault("agent_name", _resolve_mcp_agent_name())
+            fn, positional, kwargs = api["api_graph_sync"], [], {
+                "project_code": args["project_code"],
+                "data": api["GraphSyncPayload"](**s_args),
             }
         elif api.get("is_federated_tool_name") and api["is_federated_tool_name"](name):
             caller_for_fed = _resolve_mcp_agent_name()

@@ -35,6 +35,13 @@ from domains.registry.models import ToolDiscoverPayload, ToolInvokePayload
 from domains.registry.router import api_list_services, api_discover_tools, api_invoke_tool
 from domains.registry.service import list_eager_mcp_tools
 from domains.registry.federation import invoke_federated_tool, is_federated_tool_name
+from domains.graph.models import GraphQueryPayload, GraphSyncPayload
+from domains.graph.router import (
+    api_graph_impact,
+    api_graph_query,
+    api_graph_status,
+    api_graph_sync,
+)
 
 def build_mcp_api_registry():
     """
@@ -115,4 +122,12 @@ def build_mcp_api_registry():
         "is_federated_tool_name": is_federated_tool_name,
         "ToolDiscoverPayload": ToolDiscoverPayload,
         "ToolInvokePayload": ToolInvokePayload,
+
+        # Apache AGE Graph DB & Hybrid GraphRAG
+        "api_graph_status": api_graph_status,
+        "api_graph_sync": api_graph_sync,
+        "api_graph_query": api_graph_query,
+        "api_graph_impact": api_graph_impact,
+        "GraphQueryPayload": GraphQueryPayload,
+        "GraphSyncPayload": GraphSyncPayload,
     }

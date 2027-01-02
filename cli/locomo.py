@@ -935,6 +935,24 @@ def main():
     p_scan.add_argument("path", default=".", nargs="?", help="Path direktori project")
     p_scan.add_argument("--code", help="Kode unik project (default: baca dari .locomo atau nama folder)", default=None)
 
+    # graph (Apache AGE Graph DB & Hybrid GraphRAG)
+    p_graph = subparsers.add_parser("graph", help="Kelola & query Apache AGE Graph DB (locomo_kg)")
+    graph_sub = p_graph.add_subparsers(dest="graph_action")
+    p_g_status = graph_sub.add_parser("status", help="Cek status Apache AGE & sinkronisasi graf")
+    p_g_status.add_argument("--code", default=None, help="Opsional: filter project_code")
+    p_g_sync = graph_sub.add_parser("sync", help="Sinkronkan hierarchy, symbols.json, ontology & memori ke locomo_kg")
+    p_g_sync.add_argument("--code", default=None, help="Kode unik project")
+    p_g_sync.add_argument("--force", action="store_true", help="Paksa re-sync walau hash tidak berubah")
+    p_g_query = graph_sub.add_parser("query", help="Query Hybrid GraphRAG (simbol + AGE edges + memori)")
+    p_g_query.add_argument("query", help="Kata kunci / fokus query")
+    p_g_query.add_argument("--code", default=None, help="Kode unik project")
+    p_g_query.add_argument("--scope", choices=["project", "workspace"], default="project")
+    p_g_query.add_argument("--top-k", type=int, default=5)
+    p_g_impact = graph_sub.add_parser("impact", help="Analisis blast-radius simbol sebelum refactor")
+    p_g_impact.add_argument("symbol", help="Nama simbol (class/function/method)")
+    p_g_impact.add_argument("--code", default=None, help="Kode unik project")
+    p_g_impact.add_argument("--hops", type=int, default=2)
+
     args = parser.parse_args()
     if args.command == "init":
         init_cmd(args)
@@ -956,8 +974,49 @@ def main():
         log_cmd(args)
     elif args.command == "scan":
         scan_cmd(args)
+    elif args.command == "graph":
+        graph_cmd(args)
     else:
         parser.print_help()
+
+
+def graph_cmd(args):
+    action = getattr(args, "graph_action", None)
+    if not action:
+        print("Gunakan: locomo graph {status|sync|query|impact} ...")
+        sys.exit(2)
+    code = getattr(args, "code", None) or (get_current_project_code() if action != "status" else None)
+    if action == "status":
+        url = f"{GATEWAY_URL}/graph/status" + (f"?project_code={code}" if code else "")
+        req = urllib.request.Request(url, headers=_auth_headers())
+    elif action == "sync":
+        req = urllib.request.Request(
+            f"{GATEWAY_URL}/graph/{code}/sync",
+            data=json.dumps({"force": bool(args.force), "agent_name": "locomo-cli"}).encode("utf-8"),
+            headers=_auth_headers({"Content-Type": "application/json"}),
+            method="POST",
+        )
+    elif action == "query":
+        req = urllib.request.Request(
+            f"{GATEWAY_URL}/graph/{code}/query",
+            data=json.dumps({"query": args.query, "scope": args.scope, "top_k": args.top_k, "agent_name": "locomo-cli"}).encode("utf-8"),
+            headers=_auth_headers({"Content-Type": "application/json"}),
+            method="POST",
+        )
+    elif action == "impact":
+        req = urllib.request.Request(
+            f"{GATEWAY_URL}/graph/{code}/impact/{urllib.parse.quote(args.symbol)}?max_hops={args.hops}",
+            headers=_auth_headers(),
+        )
+    else:
+        sys.exit(2)
+
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            print(json.dumps(json.loads(resp.read().decode("utf-8")), indent=2, ensure_ascii=False))
+    except Exception as e:
+        print(f"[-] Graph command gagal: {e}")
+        sys.exit(1)
 
 
 def scan_cmd(args):
@@ -985,9 +1044,20 @@ def scan_cmd(args):
     print(f"[*] Memindai '{project_code}' di {target_path}...")
     repo_map = generate_repo_map(target_path)
     symbols_data = build_symbol_index(target_path)
+    commit_sha = None
+    try:
+        import subprocess
+        commit_sha = subprocess.check_output(
+            ["git", "-C", target_path, "rev-parse", "--short", "HEAD"],
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+        ).decode("utf-8").strip()
+    except Exception:
+        commit_sha = None
     payload = json.dumps({
         "repo_map": repo_map,
         "symbols": symbols_data,
+        "commit_sha": commit_sha,
         "agent_name": "locomo-cli-scan",
     }).encode("utf-8")
     req = urllib.request.Request(
