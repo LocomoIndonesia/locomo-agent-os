@@ -146,6 +146,35 @@ def gather_project_context(
         except Exception as exc:
             logger.debug("proactive skill injection skipped in context_engine: %s", exc)
 
+    # 3c. Proactive Graph Knowledge (Apache AGE + symbols.json)
+    graph_block = ""
+    if conn and query_text:
+        try:
+            from domains.graph.service import query_hybrid_graph_rag
+            gres = query_hybrid_graph_rag(
+                conn=conn,
+                project_code=project_code,
+                locomo_home=locomo_home,
+                query=query_text,
+                top_k=3,
+                max_hops=1,
+                scope="project",
+                include_memories=False,
+            )
+            g_syms = gres.get("matched_symbols") or []
+            g_edges = gres.get("graph_relations") or []
+            if g_syms or g_edges:
+                context_data["graph_symbols"] = g_syms
+                context_data["graph_relations"] = g_edges
+                g_lines = ["GRAPH KNOWLEDGE (APACHE AGE / SYMBOL INDEX):"]
+                for s in g_syms[:3]:
+                    g_lines.append(f"- {s.get('kind', 'symbol')} {s.get('name')} @ {s.get('file')}:{s.get('line', '?')}")
+                for e in g_edges[:5]:
+                    g_lines.append(f"- {e.get('source')} -[{e.get('type')}]-> {e.get('target')}")
+                graph_block = "\n".join(g_lines)
+        except Exception as exc:
+            logger.debug("proactive graph knowledge skipped in context_engine: %s", exc)
+
     # 4. Susun Grounding Prompt Terstruktur (Digest)
     digest_parts = []
     digest_parts.append(f"PROJECT CONTEXT: {project_code}")
@@ -182,7 +211,11 @@ def gather_project_context(
         digest_parts.append("\n--- PROACTIVE SMART BRAIN (WIKISKILLS & ONTOLOGY INVARIANTS) ---")
         digest_parts.append(proactive_block)
 
-    if not context_data["repo_map_skeleton"] and not context_data["retrieved_memories"] and not proactive_block:
+    if graph_block:
+        digest_parts.append("\n--- GRAPH KNOWLEDGE ---")
+        digest_parts.append(graph_block)
+
+    if not context_data["repo_map_skeleton"] and not context_data["retrieved_memories"] and not proactive_block and not graph_block:
         digest_parts.append("No specialized code context injected. Base instructions apply.")
 
     context_data["grounding_prompt"] = "\n".join(digest_parts)

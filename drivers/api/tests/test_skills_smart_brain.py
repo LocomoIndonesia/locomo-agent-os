@@ -157,8 +157,8 @@ class TestSkillsSmartBrain(unittest.TestCase):
                     embedding_vector=[0.2] * 1024,
                     locomo_home=tmp,
                 )
-            sql_used = cur.execute.call_args.args[0]
-            self.assertIn("embedding_v2", sql_used)
+            sql_calls = [c.args[0] for c in cur.execute.call_args_list]
+            self.assertTrue(any("embedding_v2" in s for s in sql_calls))
             self.assertIn("PROACTIVE SMART BRAIN", ctx["grounding_prompt"])
             self.assertEqual(ctx["recommended_skills"][0]["slug"], "tdd-pro")
 

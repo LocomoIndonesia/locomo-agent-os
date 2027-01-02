@@ -549,6 +549,47 @@ def sync_project_full_to_age(
     return report
 
 
+def ingest_external_symbols_and_sync(
+    conn,
+    project_code: str,
+    locomo_home: str,
+    repo_map: str,
+    symbols: Dict[str, Any],
+    force: bool = False,
+) -> Dict[str, Any]:
+    """Persist host-scanned repo-map.txt & symbols.json atomically and sync to Apache AGE."""
+    safe_code = validate_db_project_code(project_code)
+    docs_dir = os.path.join(locomo_home, "docs", safe_code)
+    os.makedirs(docs_dir, exist_ok=True)
+
+    if repo_map is not None:
+        rm_path = os.path.join(docs_dir, "repo-map.txt")
+        tmp_rm = rm_path + ".tmp"
+        with open(tmp_rm, "w", encoding="utf-8") as f:
+            f.write(repo_map)
+        os.replace(tmp_rm, rm_path)
+
+    sym_path = os.path.join(docs_dir, "symbols.json")
+    tmp_sym = sym_path + ".tmp"
+    with open(tmp_sym, "w", encoding="utf-8") as f:
+        json.dump(symbols or {}, f, ensure_ascii=False)
+    os.replace(tmp_sym, sym_path)
+
+    sync_res = sync_project_full_to_age(
+        conn=conn,
+        project_code=safe_code,
+        locomo_home=locomo_home,
+        force=force,
+    )
+    return {
+        "status": "ingested",
+        "project_code": safe_code,
+        "symbol_count": len((symbols or {}).get("symbols") or []),
+        "edge_count": len((symbols or {}).get("edges") or []),
+        "graph_sync": sync_res,
+    }
+
+
 def _load_symbols_json(locomo_home: str, project_code: str) -> Dict[str, Any]:
     sym_path = os.path.join(locomo_home, "docs", project_code, "symbols.json")
     if not os.path.exists(sym_path):

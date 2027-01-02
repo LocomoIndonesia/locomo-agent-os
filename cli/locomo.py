@@ -870,6 +870,11 @@ def ensure_cmd(args):
     else:
         print(f"[✓] Pointer & AGENTS.md sudah mutakhir (v{gw_version}, no-op).")
 
+    # Proactive Host-Side Graphify Scan & Push -> Apache AGE (works for Windows/WSL external paths)
+    g_res = _proactive_graph_scan_push(target_path, project_code, force=False)
+    if g_res and g_res.get("status") == "ingested":
+        print(f"[✓] Graphify (Host->AGE): symbols={g_res.get('symbol_count', 0)}, edges={g_res.get('edge_count', 0)}")
+
 
 def main():
     parser = argparse.ArgumentParser(description="Locomo Agent OS v11 Unified CLI")
@@ -952,6 +957,10 @@ def main():
     p_g_impact.add_argument("symbol", help="Nama simbol (class/function/method)")
     p_g_impact.add_argument("--code", default=None, help="Kode unik project")
     p_g_impact.add_argument("--hops", type=int, default=2)
+    p_g_scan = graph_sub.add_parser("scan-push", help="Scan workspace lokal (Windows/WSL) & push ke Apache AGE")
+    p_g_scan.add_argument("path", nargs="?", default=".", help="Path direktori project")
+    p_g_scan.add_argument("--code", default=None, help="Kode unik project")
+    p_g_scan.add_argument("--force", action="store_true")
 
     # skills (WikiSkill CRUD & Proactive Smart Brain)
     p_skills = subparsers.add_parser("skills", help="Kelola WikiSkills (CRUD, search, recommend, rate)")
@@ -1164,12 +1173,49 @@ def capabilities_cmd(args):
     print(json.dumps(res, indent=2, ensure_ascii=False))
 
 
+def _proactive_graph_scan_push(target_path: str, project_code: str, force: bool = False) -> Optional[Dict[str, Any]]:
+    """Scan local directory (Windows or WSL2) and push symbols + repo_map to Gateway -> Apache AGE."""
+    if not os.path.isdir(target_path) or not project_code:
+        return None
+    try:
+        try:
+            from graph_scanner import scan_project_for_graph
+        except ImportError:
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            from graph_scanner import scan_project_for_graph
+        scanned = scan_project_for_graph(target_path)
+        body = {
+            "repo_map": scanned.get("repo_map", ""),
+            "symbols": scanned.get("symbols", {}),
+            "force": bool(force),
+            "agent_name": "locomo-cli",
+        }
+        req = urllib.request.Request(
+            f"{GATEWAY_URL}/graph/{urllib.parse.quote(project_code)}/ingest-symbols",
+            data=json.dumps(body).encode("utf-8"),
+            headers=_auth_headers({"Content-Type": "application/json"}),
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return None
+
+
 def graph_cmd(args):
     action = getattr(args, "graph_action", None)
     if not action:
-        print("Gunakan: locomo graph {status|sync|query|impact} ...")
+        print("Gunakan: locomo graph {status|sync|scan-push|query|impact} ...")
         sys.exit(2)
     code = getattr(args, "code", None) or (get_current_project_code() if action != "status" else None)
+    if action == "scan-push":
+        t_path = os.path.abspath(args.path or ".")
+        res = _proactive_graph_scan_push(t_path, code, force=bool(args.force))
+        if not res:
+            print(f"[-] Gagal scan-push graph untuk '{code}' di {t_path}")
+            sys.exit(1)
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+        return
     if action == "status":
         url = f"{GATEWAY_URL}/graph/status" + (f"?project_code={code}" if code else "")
         req = urllib.request.Request(url, headers=_auth_headers())
@@ -1257,6 +1303,9 @@ def scan_cmd(args):
     except Exception as e:
         print(f"[-] Gagal push graph ke {GATEWAY_URL}: {e}")
         sys.exit(1)
+    age_res = _proactive_graph_scan_push(target_path, project_code, force=False)
+    if age_res and age_res.get("status") == "ingested":
+        print(f"[✓] Apache AGE synced: symbols={age_res.get('symbol_count')}, edges={age_res.get('edge_count')}")
 
 
 if __name__ == "__main__":

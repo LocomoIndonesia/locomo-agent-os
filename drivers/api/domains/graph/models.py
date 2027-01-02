@@ -1,7 +1,7 @@
 """domains/graph/models.py — Pydantic contracts for Apache AGE Graph DB & Hybrid GraphRAG."""
 from __future__ import annotations
 
-from typing import Literal, Optional
+from typing import Any, Dict, Literal, Optional
 from pydantic import BaseModel, Field
 
 
@@ -9,6 +9,13 @@ class GraphSyncPayload(BaseModel):
     include_hierarchy: bool = True
     include_ontology: bool = True
     include_memories: bool = True
+    force: bool = False
+    agent_name: Optional[str] = None
+
+
+class GraphIngestSymbolsPayload(BaseModel):
+    repo_map: str = Field(default="")
+    symbols: Dict[str, Any] = Field(default_factory=dict)
     force: bool = False
     agent_name: Optional[str] = None
 

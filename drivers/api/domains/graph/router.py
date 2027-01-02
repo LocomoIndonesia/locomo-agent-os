@@ -7,10 +7,11 @@ from fastapi import APIRouter, Request
 from core.config import settings
 from core.database import db_connection
 from core.identity import resolve_agent_name as _resolve_agent_name
-from domains.graph.models import GraphQueryPayload, GraphSyncPayload
+from domains.graph.models import GraphIngestSymbolsPayload, GraphQueryPayload, GraphSyncPayload
 from domains.graph.service import (
     get_graph_status,
     get_symbol_impact,
+    ingest_external_symbols_and_sync,
     query_hybrid_graph_rag,
     sync_project_full_to_age,
 )
@@ -58,6 +59,22 @@ def api_graph_sync(project_code: str, data: GraphSyncPayload, request: Request):
             include_hierarchy=data.include_hierarchy,
             include_ontology=data.include_ontology,
             include_memories=data.include_memories,
+            force=data.force,
+        )
+
+
+@router.post("/{project_code}/ingest-symbols")
+def api_graph_ingest_symbols(project_code: str, data: GraphIngestSymbolsPayload, request: Request):
+    """Receive host-scanned repo-map + symbols.json (e.g. from Windows/external host) and sync to AGE."""
+    agent_name = _resolve_agent_name(request, data.agent_name)
+    _policy_check(request, "graph.sync", "memory.write", project_code, agent_name=agent_name)
+    with db_connection(register=False) as conn:
+        return ingest_external_symbols_and_sync(
+            conn=conn,
+            project_code=project_code,
+            locomo_home=settings.LOCOMO_HOME,
+            repo_map=data.repo_map,
+            symbols=data.symbols,
             force=data.force,
         )
 

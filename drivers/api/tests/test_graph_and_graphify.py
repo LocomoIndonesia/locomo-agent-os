@@ -199,5 +199,34 @@ class TestGraphifyAndGraphDB(unittest.TestCase):
         self.assertTrue({"get_graph_status", "sync_code_graph", "query_code_graph", "get_symbol_impact"}.issubset(full))
 
 
+    def test_ingest_external_symbols_and_sync_writes_files_and_triggers_age(self):
+        from domains.graph import service as graph_service
+
+        with tempfile.TemporaryDirectory() as tmp:
+            conn = MagicMock()
+            with patch.object(
+                graph_service,
+                "sync_project_full_to_age",
+                return_value={"status": "synced", "symbols_synced": 2},
+            ) as mock_sync:
+                res = graph_service.ingest_external_symbols_and_sync(
+                    conn=conn,
+                    project_code="win-hub-demo",
+                    locomo_home=tmp,
+                    repo_map="# app.py\n  class HubService",
+                    symbols={
+                        "symbols": [{"name": "HubService", "kind": "class", "file": "app.py", "line": 1}],
+                        "edges": [{"type": "DEFINES", "source_file": "app.py", "target_symbol": "HubService", "line": 1}],
+                    },
+                    force=True,
+                )
+            self.assertEqual(res["status"], "ingested")
+            self.assertEqual(res["symbol_count"], 1)
+            self.assertEqual(res["edge_count"], 1)
+            self.assertTrue((Path(tmp) / "docs" / "win-hub-demo" / "repo-map.txt").is_file())
+            self.assertTrue((Path(tmp) / "docs" / "win-hub-demo" / "symbols.json").is_file())
+            mock_sync.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()
