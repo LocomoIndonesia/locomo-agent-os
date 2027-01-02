@@ -112,7 +112,7 @@ def api_search_skills(
     category: Optional[str] = None,
     project_code: Optional[str] = None,
     skill_type: Optional[str] = None,
-    threshold: float = Query(0.45, description="Batas minimum cosine similarity"),
+    threshold: float = Query(0.38, description="Batas minimum cosine similarity"),
 ):
     """Pencarian semantik berbasis Vektor HNSW (AD-015: 1024-dimensi) + scope & reliability."""
     emb = fetch_embedding_from_ollama(q)

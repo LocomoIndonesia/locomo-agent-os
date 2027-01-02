@@ -348,7 +348,7 @@ MCP_MANIFEST = {
                     "project_code": {"type": "string"},
                     "category": {"type": "string"},
                     "skill_type": {"type": "string", "enum": ["script", "api_call", "prompt_template", "composite", "instructional"]},
-                    "threshold": {"type": "number", "default": 0.45},
+                    "threshold": {"type": "number", "default": 0.38},
                     "limit": {"type": "integer", "default": 3}
                 },
                 "required": ["q"]

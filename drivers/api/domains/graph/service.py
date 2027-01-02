@@ -830,23 +830,47 @@ def query_hybrid_graph_rag(
     if conn is not None and is_age_available(conn) and top_symbols:
         engine = "apache_age"
         seed_names = [str(s.get("name")) for s in top_symbols if s.get("name")]
-        hops = max(1, min(int(max_hops), 3))
         safe_limit = max(1, min(int(top_k), 20))
         try:
             with age_session(conn, timeout_ms=3000):
-                graph_relations = execute_cypher(
+                def_rows = execute_cypher(
                     conn,
                     f"""
-                    UNWIND $names AS nm
-                    MATCH (s:Symbol {{project_code: $project_code, name: nm}})
-                    OPTIONAL MATCH (f:File)-[:DEFINES]->(s)
-                    OPTIONAL MATCH (dep:File)-[:IMPORTS*1..{hops}]->(f)
-                    RETURN s.name AS symbol, s.file AS file, collect(DISTINCT dep.path) AS connected_files
+                    MATCH (f:File)-[:DEFINES]->(s:Symbol)
+                    WHERE s.project_code = $project_code AND s.name IN $names
+                    RETURN s.name AS symbol, f.path AS file
                     LIMIT {safe_limit}
                     """,
                     {"project_code": safe_code, "names": seed_names},
-                    columns=(("symbol", "agtype"), ("file", "agtype"), ("connected_files", "agtype")),
+                    columns=(("symbol", "agtype"), ("file", "agtype")),
                 )
+                call_rows = execute_cypher(
+                    conn,
+                    f"""
+                    MATCH (s:Symbol)-[:CALLS]->(t:Symbol)
+                    WHERE s.project_code = $project_code AND s.name IN $names
+                    RETURN s.name AS symbol, t.name AS target
+                    LIMIT {safe_limit * 2}
+                    """,
+                    {"project_code": safe_code, "names": seed_names},
+                    columns=(("symbol", "agtype"), ("target", "agtype")),
+                )
+                calls_by_sym: Dict[str, List[str]] = {}
+                for cr in call_rows:
+                    sn = str(cr.get("symbol") or "")
+                    tn = str(cr.get("target") or "")
+                    if sn and tn:
+                        calls_by_sym.setdefault(sn, [])
+                        if tn not in calls_by_sym[sn]:
+                            calls_by_sym[sn].append(tn)
+                graph_relations = [
+                    {
+                        "symbol": r.get("symbol"),
+                        "file": r.get("file"),
+                        "calls": calls_by_sym.get(str(r.get("symbol") or ""), []),
+                    }
+                    for r in def_rows
+                ]
         except Exception as exc:
             logger.debug("AGE hybrid expansion fallback: %s", exc)
             try:
@@ -899,16 +923,13 @@ def get_focus_neighbors(
                 age_hits = execute_cypher(
                     conn,
                     f"""
-                    UNWIND $tokens AS tok
-                    MATCH (s:Symbol {{project_code: $project_code}})
-                    WHERE toLower(s.name) CONTAINS tok
-                    OPTIONAL MATCH (f:File)-[:DEFINES]->(s)
-                    OPTIONAL MATCH (dep:File)-[:IMPORTS]->(f)
-                    RETURN s.name AS symbol, s.file AS file, collect(DISTINCT dep.path) AS dependent_files
+                    MATCH (f:File)-[:DEFINES]->(s:Symbol)
+                    WHERE s.project_code = $project_code AND toLower(s.name) CONTAINS $tok
+                    RETURN s.name AS symbol, f.path AS file
                     LIMIT {safe_limit}
                     """,
-                    {"project_code": safe_code, "tokens": tokens[:5]},
-                    columns=(("symbol", "agtype"), ("file", "agtype"), ("dependent_files", "agtype")),
+                    {"project_code": safe_code, "tok": tokens[0]},
+                    columns=(("symbol", "agtype"), ("file", "agtype")),
                 )
             if age_hits:
                 return age_hits

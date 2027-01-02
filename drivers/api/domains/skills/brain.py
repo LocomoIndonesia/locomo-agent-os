@@ -65,7 +65,7 @@ def _search_skills_pgvector(
     project_code: str,
     embedding: List[float],
     limit: int = 3,
-    threshold: float = 0.45,
+    threshold: float = 0.38,
     tech_stack: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     vec_str = "[" + ",".join(f"{float(v):.8f}" for v in embedding) + "]"
@@ -343,7 +343,7 @@ def recommend_proactive_context(
     *,
     embedding_vector: Optional[List[float]] = None,
     top_skills: int = 3,
-    threshold: float = 0.45,
+    threshold: float = 0.38,
     include_ontology: bool = True,
     include_excerpt: bool = True,
     workspace_path: Optional[str] = None,
