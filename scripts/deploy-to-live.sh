@@ -139,7 +139,12 @@ else
   echo "[ERROR] LIVE compose file not found: ${LIVE_COMPOSE_FILE}"
   exit 1
 fi
-sleep 5
+for _i in $(seq 1 25); do
+  if curl -sf "${LIVE_GATEWAY}/health" >/dev/null 2>&1; then
+    break
+  fi
+  sleep 1
+done
 
 echo "[STEP 8] Verifying LIVE gateway (fail-closed 401 + authenticated /system/overview + AD-015)..."
 LIVE_KEY="$(grep '^COGNITIVE_API_KEY=' "${LIVE_ENV_FILE}" | head -n1 | cut -d= -f2-)"
