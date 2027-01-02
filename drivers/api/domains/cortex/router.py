@@ -940,6 +940,19 @@ def push_project_graph(project_code: str, data: GraphPushPayload, request: Reque
         os.replace(tmp_sym, sym_path)
         symbol_count = int(data.symbols.get("symbol_count", len(data.symbols.get("symbols", []))))
 
+    graph_sync: Optional[Dict[str, Any]] = None
+    try:
+        from domains.graph.service import sync_code_graph_to_age
+        with db_connection(register=False) as conn:
+            graph_sync = sync_code_graph_to_age(
+                conn=conn,
+                project_code=safe_code,
+                symbols_data=data.symbols or {},
+                commit_sha=data.commit_sha,
+            )
+    except Exception as _exc:
+        logger.debug("graph sync skipped for %s: %s", safe_code, _exc)
+
     try:
         from domains.events.service import emit_event
         emit_event(
@@ -958,6 +971,7 @@ def push_project_graph(project_code: str, data: GraphPushPayload, request: Reque
         "repo_map_bytes": len(data.repo_map.encode("utf-8")),
         "symbol_count": symbol_count,
         "commit_sha": data.commit_sha,
+        "graph_sync": graph_sync,
     }
 
 
@@ -1411,28 +1425,74 @@ def api_post_context_bundle(data: ContextBundlePayload):
 
 
 def _do_symbol_lookup(project_code: str, query: str, x_runtime_os: str = "wsl") -> Dict[str, Any]:
+    safe_code = validate_project_code(project_code, allow_global=False)
+    project_docs_dir = str(resolve_project_docs_dir(settings.LOCOMO_HOME, safe_code))
+    q_clean = (query or "").strip()
+    q_lower = q_clean.lower()
+
+    # 1. Fast deterministic lookup via symbols.json (<2ms, Zero-Docker-Mount safe)
+    sym_path = os.path.join(project_docs_dir, "symbols.json")
+    if q_lower and os.path.exists(sym_path):
+        try:
+            with open(sym_path, "r", encoding="utf-8", errors="ignore") as f:
+                sym_data = json.load(f) or {}
+            scored = []
+            for sym in sym_data.get("symbols") or []:
+                name = str(sym.get("name") or "")
+                name_low = name.lower()
+                if name_low == q_lower:
+                    rank = 3
+                elif name_low.startswith(q_lower):
+                    rank = 2
+                elif q_lower in name_low:
+                    rank = 1
+                else:
+                    continue
+                scored.append((rank, {
+                    "symbol": name,
+                    "kind": sym.get("kind", "symbol"),
+                    "file": sym.get("file", ""),
+                    "line": sym.get("line", 0),
+                    "signature": f"{sym.get('kind', 'symbol')} {name}",
+                    "snippet": f"{sym.get('file', '')}:L{sym.get('line', 0)} ({sym.get('kind', 'symbol')} {name})",
+                }))
+            if scored:
+                scored.sort(key=lambda x: (-x[0], len(x[1]["symbol"]), x[1]["file"]))
+                results = [item[1] for item in scored[:10]]
+                return {
+                    "status": "success",
+                    "project_code": safe_code,
+                    "symbol": q_clean,
+                    "source": "symbols.json",
+                    "count": len(results),
+                    "results": results,
+                }
+        except Exception as _exc:
+            logger.debug("symbols.json lookup fallback for %s: %s", safe_code, _exc)
+
+    # 2. Live filesystem lookup if project directory is mounted
     conn = get_db_connection(register=False)
-    meta = lookup_project_metadata(conn, project_code)
+    meta = lookup_project_metadata(conn, safe_code)
     conn.close()
     if not meta:
-        return {"status": "error", "message": f"Proyek '{project_code}' tidak ditemukan."}
+        return {"status": "error", "message": f"Proyek '{safe_code}' tidak ditemukan."}
 
     project_dir = resolve_runtime_path(meta, x_runtime_os)
     if not os.path.exists(project_dir):
         project_dir = meta.get("wsl_path") or meta.get("windows_path") or ""
 
     if os.path.exists(project_dir):
-        matches = lookup_symbol_in_project(project_dir, query)
+        matches = lookup_symbol_in_project(project_dir, q_clean)
         return {
             "status": "success",
-            "project_code": project_code,
-            "symbol": query,
+            "project_code": safe_code,
+            "symbol": q_clean,
+            "source": "filesystem",
             "count": len(matches),
             "results": matches
         }
 
-    # Fallback: scan repo-map.txt in docs/{project_code}/
-    project_docs_dir = os.path.join(settings.LOCOMO_HOME, "docs", project_code)
+    # 3. Fallback: scan repo-map.txt in docs/{project_code}/
     repo_map_path = os.path.join(project_docs_dir, "repo-map.txt")
     if os.path.exists(repo_map_path):
         matches = []
@@ -1440,14 +1500,13 @@ def _do_symbol_lookup(project_code: str, query: str, x_runtime_os: str = "wsl") 
             with open(repo_map_path, "r", encoding="utf-8", errors="ignore") as f:
                 lines = f.readlines()
             current_file = ""
-            q_lower = query.lower()
             for idx, line in enumerate(lines, 1):
                 l_str = line.strip()
                 if l_str.startswith("FILE: "):
                     current_file = l_str[6:].split(" ")[0].strip()
-                elif q_lower in l_str.lower():
+                elif q_lower and q_lower in l_str.lower():
                     matches.append({
-                        "symbol": query,
+                        "symbol": q_clean,
                         "kind": "signature",
                         "file": current_file,
                         "line": idx,
@@ -1458,15 +1517,16 @@ def _do_symbol_lookup(project_code: str, query: str, x_runtime_os: str = "wsl") 
                         break
             return {
                 "status": "success",
-                "project_code": project_code,
-                "symbol": query,
+                "project_code": safe_code,
+                "symbol": q_clean,
+                "source": "repo-map.txt",
                 "count": len(matches),
                 "results": matches
             }
         except Exception as e:
             return {"status": "error", "message": f"Gagal membaca repo-map: {e}"}
 
-    return {"status": "error", "message": f"Direktori proyek '{project_code}' ({project_dir}) tidak dapat diakses dan repo-map.txt belum ada."}
+    return {"status": "error", "message": f"Direktori proyek '{safe_code}' ({project_dir}) tidak dapat diakses dan symbols.json/repo-map.txt belum ada."}
 
 
 @router.get("/context/{project_code}/symbol/{symbol_name}")
