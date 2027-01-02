@@ -549,6 +549,135 @@ def sync_project_full_to_age(
     return report
 
 
+def sync_doc_sections_to_knowledge(
+    conn,
+    project_code: str,
+    doc_sections: List[Dict[str, Any]],
+    locomo_home: str,
+) -> Dict[str, Any]:
+    """Index .docs section digests (hash-deduplicated) to cognitive_memories + :DocSection in AGE."""
+    if not doc_sections or conn is None:
+        return {"indexed": 0, "skipped": 0, "age_docs_synced": 0}
+    safe_code = validate_db_project_code(project_code)
+    hashes = [str(s.get("content_hash") or "") for s in doc_sections if s.get("content_hash")]
+    existing_hashes: set = set()
+    if hashes:
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT content_hash FROM cognitive_memories
+                    WHERE project_code = %s AND memory_type = 'doc_section' AND content_hash = ANY(%s);
+                    """,
+                    (safe_code, hashes),
+                )
+                existing_hashes = {r[0] for r in cur.fetchall() if r[0]}
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+
+    indexed = 0
+    skipped = 0
+    age_rows: List[Dict[str, Any]] = []
+    try:
+        from domains.skills.service import EMBEDDING_MODEL, fetch_embedding_from_ollama
+    except Exception:
+        EMBEDDING_MODEL = "qwen3-embedding:0.6b"
+        fetch_embedding_from_ollama = None
+
+    for sec in doc_sections[:120]:
+        f_path = str(sec.get("file") or "")
+        heading = str(sec.get("heading") or "")[:160]
+        digest = str(sec.get("digest") or "")[:450]
+        c_hash = str(sec.get("content_hash") or "")
+        l_start = int(sec.get("line_start") or 1)
+        l_end = int(sec.get("line_end") or l_start)
+        if not f_path or not digest:
+            continue
+
+        age_rows.append({
+            "ckey": f"doc:{safe_code}:{f_path}:{l_start}",
+            "heading": heading,
+            "file": f_path,
+            "line_start": l_start,
+            "line_end": l_end,
+            "project_code": safe_code,
+        })
+
+        if c_hash and c_hash in existing_hashes:
+            skipped += 1
+            continue
+        if indexed >= 40:
+            continue
+
+        content = f"[{f_path}#L{l_start}-L{l_end}] {heading}: {digest}"
+        meta = json.dumps({
+            "file": f_path,
+            "heading": heading,
+            "line_start": l_start,
+            "line_end": l_end,
+            "source": "docs_indexer",
+        })
+        emb = None
+        if fetch_embedding_from_ollama is not None:
+            try:
+                emb = fetch_embedding_from_ollama(f"{heading} {digest}")
+            except Exception:
+                emb = None
+        try:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO cognitive_memories (
+                        project_code, memory_type, content, metadata,
+                        embedding_v2, embedding_v2_model, content_hash
+                    ) VALUES (%s, 'doc_section', %s, %s::jsonb, %s, %s, %s);
+                    """,
+                    (safe_code, content, meta, emb, EMBEDDING_MODEL if emb else None, c_hash or None),
+                )
+            indexed += 1
+        except Exception as exc:
+            logger.debug("doc_section insert skipped: %s", exc)
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+
+    age_docs_synced = 0
+    if age_rows and is_age_available(conn):
+        try:
+            with age_session(conn, timeout_ms=3000):
+                for batch in _chunked(age_rows, 50):
+                    execute_cypher(
+                        conn,
+                        """
+                        MATCH (p:Project {canonical_key: $p_ckey})
+                        UNWIND $batch AS row
+                        MERGE (d:DocSection {canonical_key: row.ckey})
+                        SET d.title = row.heading,
+                            d.file = row.file,
+                            d.line_start = row.line_start,
+                            d.line_end = row.line_end,
+                            d.project_code = row.project_code
+                        MERGE (p)-[:HAS_DOC]->(d)
+                        """,
+                        {"p_ckey": f"proj:{safe_code}", "batch": batch},
+                        columns=(("d", "agtype"),),
+                    )
+                    age_docs_synced += len(batch)
+        except Exception as exc:
+            logger.debug("AGE DocSection sync skipped: %s", exc)
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+
+    conn.commit()
+    return {"indexed": indexed, "skipped": skipped, "age_docs_synced": age_docs_synced}
+
+
 def ingest_external_symbols_and_sync(
     conn,
     project_code: str,
@@ -556,6 +685,7 @@ def ingest_external_symbols_and_sync(
     repo_map: str,
     symbols: Dict[str, Any],
     force: bool = False,
+    doc_sections: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Persist host-scanned repo-map.txt & symbols.json atomically and sync to Apache AGE."""
     safe_code = validate_db_project_code(project_code)
@@ -581,11 +711,18 @@ def ingest_external_symbols_and_sync(
         locomo_home=locomo_home,
         force=force,
     )
+    docs_res = sync_doc_sections_to_knowledge(
+        conn=conn,
+        project_code=safe_code,
+        doc_sections=doc_sections or [],
+        locomo_home=locomo_home,
+    )
     return {
         "status": "ingested",
         "project_code": safe_code,
         "symbol_count": len((symbols or {}).get("symbols") or []),
         "edge_count": len((symbols or {}).get("edges") or []),
+        "docs_sync": docs_res,
         "graph_sync": sync_res,
     }
 

@@ -227,6 +227,46 @@ class TestGraphifyAndGraphDB(unittest.TestCase):
             self.assertTrue((Path(tmp) / "docs" / "win-hub-demo" / "symbols.json").is_file())
             mock_sync.assert_called_once()
 
+    def test_sync_doc_sections_to_knowledge_dedup_and_age(self):
+        from domains.graph import service as graph_service
+
+        cur = MagicMock()
+        cur.__enter__.return_value = cur
+        cur.__exit__.return_value = False
+        cur.fetchall.return_value = [("hash_existing",)]
+        conn = MagicMock()
+        conn.cursor.return_value = cur
+
+        sections = [
+            {
+                "file": ".docs/adr/AD-015.md",
+                "heading": "Existing Section",
+                "line_start": 1,
+                "line_end": 10,
+                "digest": "Already indexed.",
+                "content_hash": "hash_existing",
+            },
+            {
+                "file": ".docs/adr/AD-018.md",
+                "heading": "New Federation",
+                "line_start": 12,
+                "line_end": 28,
+                "digest": "Federates external MCP tools safely.",
+                "content_hash": "hash_new",
+            },
+        ]
+        with (
+            patch.object(graph_service, "is_age_available", return_value=True),
+            patch.object(graph_service, "age_session"),
+            patch.object(graph_service, "execute_cypher", return_value=[{"d": "ok"}]) as mock_cypher,
+            patch("domains.skills.service.fetch_embedding_from_ollama", return_value=[0.01] * 1024),
+        ):
+            res = graph_service.sync_doc_sections_to_knowledge(conn, "demo-proj", sections, "/tmp")
+        self.assertEqual(res["skipped"], 1)
+        self.assertEqual(res["indexed"], 1)
+        self.assertEqual(res["age_docs_synced"], 2)
+        mock_cypher.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

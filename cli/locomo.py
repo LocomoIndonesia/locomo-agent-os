@@ -18,6 +18,7 @@ import os
 import re
 import sys
 import json
+from typing import Any, Dict, Optional
 import argparse
 import subprocess
 import urllib.request
@@ -206,6 +207,17 @@ Setiap selesai task atau menemukan error krusial, laporkan ke Gateway dengan hea
 
 ## 4. Security Guardrail (`AD-017`)
 Dilarang menulis API key, password, SSH key, atau `.env` produksi plaintext ke chat, `changelog.md`, atau `cognitive_memories`.
+
+## 5. Standard Workspace Folder Contract (Dot-Prefixed `.`)
+Seluruh artifak kerja milik `locomo.agent` di dalam workspace proyek **WAJIB** menggunakan awalan titik (`.`):
+- `.locomo` *(file JSON)*: Pointer SSoT identitas proyek & hierarki.
+- `.agents/`: Kontrak deklaratif (`locomo/packs/` Ontology/Workflow/VerifierGate), skill lokal (`skills/`), dan aturan (`rules/`).
+- `.docs/`: Riset, arsitektur, spesifikasi, ADR, dan fallback `.docs/.locomo/` (diindeks per-heading ke Knowledge & `:DocSection`).
+- `.db-migrations/`: Draft/staging skrip SQL buatan agent (migrasi final tetap memakai folder resmi framework proyek jika ada).
+- `.reports/`: Laporan audit, code review, security scan, dan test evidence.
+- `.scratch/`: Skrip sekali pakai & eksperimen sementara *(wajib `.gitignore`)*.
+- `.locomo-cache/`: Cache lokal host-side *(wajib `.gitignore`)*.
+Dilarang membuat folder bebas non-standar di root proyek (`tmp_scripts/`, `notes/`, `ai_docs/`, dll.).
 {BOOTSTRAP_END}
 """
 
@@ -874,7 +886,8 @@ def ensure_cmd(args):
     _ensure_workspace_gitignore(target_path)
     g_res = _proactive_graph_scan_push(target_path, project_code, force=False)
     if g_res and g_res.get("status") == "ingested":
-        print(f"[✓] Graphify (Host->AGE): symbols={g_res.get('symbol_count', 0)}, edges={g_res.get('edge_count', 0)}")
+        d_sync = g_res.get("docs_sync") or {}
+        print(f"[✓] Graphify (Host->AGE): symbols={g_res.get('symbol_count', 0)}, edges={g_res.get('edge_count', 0)}, docs_indexed={d_sync.get('indexed', 0)}")
 
 
 def main():
@@ -1202,14 +1215,16 @@ def _proactive_graph_scan_push(target_path: str, project_code: str, force: bool 
         return None
     try:
         try:
-            from graph_scanner import scan_project_for_graph
+            from graph_scanner import scan_docs_for_knowledge, scan_project_for_graph
         except ImportError:
             sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-            from graph_scanner import scan_project_for_graph
+            from graph_scanner import scan_docs_for_knowledge, scan_project_for_graph
         scanned = scan_project_for_graph(target_path)
+        doc_sections = scan_docs_for_knowledge(target_path)
         body = {
             "repo_map": scanned.get("repo_map", ""),
             "symbols": scanned.get("symbols", {}),
+            "doc_sections": doc_sections,
             "force": bool(force),
             "agent_name": "locomo-cli",
         }

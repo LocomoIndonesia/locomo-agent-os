@@ -7,6 +7,7 @@ ready to be pushed to Locomo Gateway (`POST /graph/{project_code}/ingest-symbols
 from __future__ import annotations
 
 import ast
+import hashlib
 import os
 import re
 from datetime import datetime
@@ -200,3 +201,83 @@ def scan_project_for_graph(
             "edges": edges,
         },
     }
+
+
+_MD_HEADING_RE = re.compile(r"^(#{1,3})\s+(.+?)\s*$")
+
+
+def _compact_digest(lines: List[str], max_chars: int = 420) -> str:
+    text = re.sub(r"```[\s\S]*?```", " [code] ", "\n".join(lines))
+    text = re.sub(r"\s+", " ", text).strip()
+    if len(text) <= max_chars:
+        return text
+    return text[: max_chars - 3].rstrip() + "..."
+
+
+def scan_docs_for_knowledge(
+    project_dir: str,
+    max_files: int = 60,
+    max_sections: int = 200,
+) -> List[Dict[str, Any]]:
+    """Split .docs/**/*.md by headings into compact, token-budgeted section digests + pointers."""
+    root = os.path.abspath(project_dir)
+    docs_root = os.path.join(root, ".docs")
+    if not os.path.isdir(docs_root):
+        return []
+
+    sections: List[Dict[str, Any]] = []
+    files_seen = 0
+    for cur_dir, dirs, files in os.walk(docs_root):
+        dirs[:] = sorted(d for d in dirs if d != ".locomo" and not d.startswith("."))
+        for fname in sorted(files):
+            if not fname.lower().endswith(".md"):
+                continue
+            full_path = os.path.join(cur_dir, fname)
+            rel_path = os.path.relpath(full_path, root).replace("\\", "/")
+            try:
+                if os.path.getsize(full_path) > 512_000:
+                    continue
+                raw_lines = open(full_path, "r", encoding="utf-8", errors="ignore").read().splitlines()
+            except OSError:
+                continue
+
+            files_seen += 1
+            cur_heading = os.path.splitext(fname)[0]
+            cur_start = 1
+            buf: List[str] = []
+
+            def _flush(end_line: int) -> None:
+                digest = _compact_digest(buf)
+                if not digest or len(digest) < 15:
+                    return
+                c_hash = hashlib.sha256(f"{rel_path}::{cur_heading}::{digest}".encode("utf-8")).hexdigest()
+                sections.append({
+                    "file": rel_path,
+                    "heading": cur_heading[:160],
+                    "line_start": cur_start,
+                    "line_end": max(cur_start, end_line),
+                    "digest": digest,
+                    "content_hash": c_hash,
+                })
+
+            for idx, ln in enumerate(raw_lines, 1):
+                m = _MD_HEADING_RE.match(ln)
+                if m:
+                    if buf:
+                        _flush(idx - 1)
+                    cur_heading = m.group(2).strip()
+                    cur_start = idx
+                    buf = []
+                else:
+                    buf.append(ln)
+                if len(sections) >= max_sections:
+                    break
+            if buf and len(sections) < max_sections:
+                _flush(len(raw_lines))
+
+            if files_seen >= max_files or len(sections) >= max_sections:
+                break
+        if files_seen >= max_files or len(sections) >= max_sections:
+            break
+
+    return sections

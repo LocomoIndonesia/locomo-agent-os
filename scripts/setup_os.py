@@ -288,7 +288,7 @@ def sync_windows_mirror_bridge(
 
     win_cli_src = repo_root / "cli"
     win_cli_dst = win_mirror_home / "cli"
-    win_cli_files = ("locomo.py", "locomo.cmd", "locomo.ps1")
+    win_cli_files = ("locomo.py", "locomo.cmd", "locomo.ps1", "agent_probe.py", "graph_scanner.py")
 
     win_home_str = _to_windows_drive_path(win_mirror_home)
     bridge_meta = {
