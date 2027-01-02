@@ -205,6 +205,7 @@ def api_recommend_proactive_skills(payload: ProactiveRecommendPayload, request: 
             include_ontology=payload.include_ontology,
             include_excerpt=payload.include_excerpt,
             tech_stack=payload.tech_stack,
+            active_agent=payload.active_agent or (actor if actor != "unknown-agent" else None),
         )
 
 

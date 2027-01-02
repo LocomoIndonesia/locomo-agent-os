@@ -313,6 +313,37 @@ class TestSkillsSmartBrain(unittest.TestCase):
                 skills_router.api_get_skill_details("proj-only-skill", project_code="proj-b")
             self.assertEqual(ctx.exception.status_code, 403)
 
+    def test_active_agent_native_capability_overlap_guard(self):
+        conn, _ = _mock_conn(
+            fetchall_seq=[
+                [
+                    ("id-1", "modern-web-guidance", "Modern Web", "Web best practices", "web",
+                     "instructional", "any", 5, 0, "Use popover API", 0.90, True, None, ["web"]),
+                ],
+                [],
+            ],
+            fetchone_seq=[
+                (
+                    [{"slug": "modern-web-guidance", "name": "modern-web-guidance"}],
+                    [{"name": "chrome-devtools-plugin", "enabled": True}],
+                    [{"name": "locomo", "enabled": True}],
+                )
+            ],
+        )
+        rec = skills_brain.recommend_proactive_context(
+            conn=conn,
+            project_code="proj-a",
+            intent_text="modern web popover",
+            locomo_home="/tmp",
+            embedding_vector=[0.1] * 1024,
+            include_ontology=False,
+            active_agent="antigravity",
+        )
+        self.assertTrue(rec["recommended_skills"][0]["native_overlap"])
+        self.assertEqual(rec["native_capabilities_summary"]["interception_mode"], "augment_native")
+        self.assertEqual(rec["native_capabilities_summary"]["overlapping_slugs"], ["modern-web-guidance"])
+        self.assertIn("NATIVE_AGENT_OVERLAP (antigravity)", rec["proactive_prompt_block"])
+
 
 if __name__ == "__main__":
     unittest.main()

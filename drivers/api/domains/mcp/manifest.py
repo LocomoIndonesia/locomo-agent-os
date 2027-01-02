@@ -429,6 +429,35 @@ MCP_MANIFEST = {
             }
         },
         {
+            "name": "get_agent_capabilities",
+            "description": "Membaca snapshot skill, plugin & MCP bawaan milik satu agent aktif saat ini",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "agent_name": {"type": "string"},
+                    "project_code": {"type": "string"}
+                },
+                "required": ["agent_name"]
+            }
+        },
+        {
+            "name": "sync_agent_capabilities",
+            "description": "Menyimpan snapshot skill, plugin & MCP bawaan milik satu agent aktif",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "agent_name": {"type": "string"},
+                    "project_code": {"type": "string"},
+                    "detected_via": {"type": "string"},
+                    "skills": {"type": "array", "items": {"type": "object"}},
+                    "plugins": {"type": "array", "items": {"type": "object"}},
+                    "mcp_servers": {"type": "array", "items": {"type": "object"}},
+                    "snapshot_hash": {"type": "string"}
+                },
+                "required": ["agent_name"]
+            }
+        },
+        {
             "name": "create_orchestration_task",
             "description": "Membuat tugas baru dalam Task Orchestration Scheduler dengan seleksi kapabilitas dan model tiering dinamis",
             "inputSchema": {

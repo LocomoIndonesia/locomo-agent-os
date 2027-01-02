@@ -76,6 +76,7 @@ class ProactiveRecommendPayload(BaseModel):
     include_ontology: bool = True
     include_excerpt: bool = True
     tech_stack: Optional[Dict[str, Any]] = None
+    active_agent: Optional[str] = None
     agent_name: Optional[str] = None
 
 

@@ -237,6 +237,81 @@ def _expand_skill_dependencies(conn, skill_ids: List[str]) -> List[Dict[str, str
         return []
 
 
+def _load_agent_native_capabilities(
+    conn,
+    agent_name: Optional[str],
+    project_code: str,
+) -> Dict[str, Any]:
+    if not conn or not agent_name or agent_name == "unknown-agent":
+        return {"agent_name": None, "skills": [], "plugins": [], "mcp_servers": []}
+    norm = agent_name.strip().lower()[:64]
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT skills, plugins, mcp_servers
+                FROM agent_native_capabilities
+                WHERE agent_name = %s AND project_code IN (%s, '_global')
+                ORDER BY CASE WHEN project_code = %s THEN 0 ELSE 1 END
+                LIMIT 1;
+                """,
+                (norm, project_code, project_code),
+            )
+            row = cur.fetchone()
+        if not row:
+            return {"agent_name": norm, "skills": [], "plugins": [], "mcp_servers": []}
+        return {
+            "agent_name": norm,
+            "skills": list(row[0] or []),
+            "plugins": list(row[1] or []),
+            "mcp_servers": list(row[2] or []),
+        }
+    except Exception as exc:
+        logger.debug("agent native capabilities lookup skipped: %s", exc)
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        return {"agent_name": norm, "skills": [], "plugins": [], "mcp_servers": []}
+
+
+def _annotate_native_overlaps(
+    matched_skills: List[Dict[str, Any]],
+    native_caps: Dict[str, Any],
+) -> Dict[str, Any]:
+    native_skill_slugs = {
+        str(s.get("slug") or s.get("name") or "").strip().lower(): str(s.get("name") or s.get("slug") or "")
+        for s in native_caps.get("skills") or []
+        if isinstance(s, dict)
+    }
+    native_plugins = {
+        str(p.get("name") or "").strip().lower(): str(p.get("name") or "")
+        for p in native_caps.get("plugins") or []
+        if isinstance(p, dict) and p.get("enabled", True)
+    }
+    overlapping_slugs: List[str] = []
+    for s in matched_skills:
+        slug_low = str(s.get("slug") or "").lower()
+        match_label = native_skill_slugs.get(slug_low)
+        if not match_label:
+            for p_low, p_orig in native_plugins.items():
+                if slug_low and (slug_low in p_low or p_low in slug_low):
+                    match_label = f"plugin:{p_orig}"
+                    break
+        s["native_overlap"] = bool(match_label)
+        s["native_match"] = match_label
+        if match_label:
+            overlapping_slugs.append(s["slug"])
+    return {
+        "agent_name": native_caps.get("agent_name"),
+        "skills_count": len(native_caps.get("skills") or []),
+        "plugins_count": len(native_caps.get("plugins") or []),
+        "mcp_count": len(native_caps.get("mcp_servers") or []),
+        "overlapping_slugs": overlapping_slugs,
+        "interception_mode": "augment_native" if overlapping_slugs else "direct_inject",
+    }
+
+
 def _derive_lifecycle_advice(matched_skills: List[Dict[str, Any]], threshold: float) -> Dict[str, Any]:
     if not matched_skills:
         return {
@@ -273,6 +348,7 @@ def recommend_proactive_context(
     include_excerpt: bool = True,
     workspace_path: Optional[str] = None,
     tech_stack: Optional[Dict[str, Any]] = None,
+    active_agent: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Build a proactive recommendation fusing WikiSkills + Dependencies + Ontology Packs."""
     matched_skills: List[Dict[str, Any]] = []
@@ -302,6 +378,8 @@ def recommend_proactive_context(
 
     skill_ids = [s["id"] for s in matched_skills]
     dependencies = _expand_skill_dependencies(conn, skill_ids)
+    native_caps = _load_agent_native_capabilities(conn, active_agent, project_code)
+    native_summary = _annotate_native_overlaps(matched_skills, native_caps)
     lifecycle_advice = _derive_lifecycle_advice(matched_skills, threshold)
 
     # Clean internal raw content & attach bounded Tier 2 excerpt
@@ -363,6 +441,10 @@ def recommend_proactive_context(
         lines.append(f"WORKFLOW={active_workflow or 'default'} | VERIFIER_GATES={','.join(required_gates) or 'none'}")
     if lifecycle_advice["action"] in ("update_needed", "create_candidate"):
         lines.append(f"SKILL_LIFECYCLE_ADVICE ({lifecycle_advice['action']}): {lifecycle_advice['reason']}")
+    if native_summary.get("overlapping_slugs"):
+        lines.append(
+            f"NATIVE_AGENT_OVERLAP ({native_summary['agent_name']}): {', '.join(native_summary['overlapping_slugs'])} — augment with project invariants without overriding native skills."
+        )
 
     return {
         "status": "success",
@@ -370,6 +452,7 @@ def recommend_proactive_context(
         "recommended_skills": matched_skills,
         "skill_dependencies": dependencies,
         "skill_lifecycle_advice": lifecycle_advice,
+        "native_capabilities_summary": native_summary,
         "ontology_entities": ontology_entities,
         "hard_invariants": hard_invariants,
         "active_workflow": active_workflow,

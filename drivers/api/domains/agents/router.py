@@ -964,3 +964,112 @@ def _record_project_agent(conn, project_code: str, agent_name: str):
         except Exception as rb_err:
             logging.getLogger(__name__).debug("rollback failed in _record_project_agent: %s", rb_err)
         logging.getLogger(__name__).warning("[Record Agent Error] %s: %s", project_code, e)
+
+
+class AgentCapabilitiesSyncPayload(BaseModel):
+    agent_name: str = Field(..., min_length=1, max_length=64)
+    project_code: Optional[str] = Field(default="_global", max_length=50)
+    detected_via: str = Field(default="cli", max_length=64)
+    skills: List[Dict[str, Any]] = Field(default_factory=list)
+    plugins: List[Dict[str, Any]] = Field(default_factory=list)
+    mcp_servers: List[Dict[str, Any]] = Field(default_factory=list)
+    snapshot_hash: str = Field(default="", max_length=64)
+
+
+@router.post("/agents/capabilities/sync")
+def api_sync_agent_capabilities(payload: AgentCapabilitiesSyncPayload, request: Request):
+    """Simpan snapshot kapabilitas bawaan (skills, plugins, MCP) untuk satu agent aktif."""
+    principal = getattr(getattr(request, "state", None), "principal", None) if request else None
+    actor = _resolve_agent_name(request, payload.agent_name)
+    proj = (payload.project_code or "_global").strip() or "_global"
+    evaluate_pre_execution(
+        PolicyRequest(
+            operation="agents.capabilities.sync",
+            capability="memory.write",
+            project_code=None if proj == "_global" else proj,
+            principal=principal,
+            actor_attribution=actor,
+        )
+    )
+    from core.database import db_connection
+    norm_agent = payload.agent_name.strip().lower()[:64]
+    with db_connection(register=False) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO agent_native_capabilities (
+                    agent_name, project_code, detected_via, skills, plugins, mcp_servers, snapshot_hash, updated_at
+                ) VALUES (%s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb, %s, CURRENT_TIMESTAMP)
+                ON CONFLICT (agent_name, project_code) DO UPDATE SET
+                    detected_via  = EXCLUDED.detected_via,
+                    skills        = EXCLUDED.skills,
+                    plugins       = EXCLUDED.plugins,
+                    mcp_servers   = EXCLUDED.mcp_servers,
+                    snapshot_hash = EXCLUDED.snapshot_hash,
+                    updated_at    = CURRENT_TIMESTAMP
+                RETURNING updated_at;
+                """,
+                (
+                    norm_agent,
+                    proj,
+                    payload.detected_via[:64],
+                    json.dumps(payload.skills),
+                    json.dumps(payload.plugins),
+                    json.dumps(payload.mcp_servers),
+                    payload.snapshot_hash[:64],
+                ),
+            )
+            updated_at = cur.fetchone()[0]
+        conn.commit()
+    return {
+        "status": "synced",
+        "agent_name": norm_agent,
+        "project_code": proj,
+        "counts": {
+            "skills": len(payload.skills),
+            "plugins": len(payload.plugins),
+            "mcp_servers": len(payload.mcp_servers),
+        },
+        "updated_at": str(updated_at),
+    }
+
+
+@router.get("/agents/capabilities/{agent_name}")
+def api_get_agent_capabilities(agent_name: str, project_code: Optional[str] = None):
+    """Membaca snapshot kapabilitas bawaan untuk satu agent aktif (tanpa lintas agent)."""
+    from core.database import db_connection
+    norm_agent = agent_name.strip().lower()[:64]
+    proj = (project_code or "_global").strip() or "_global"
+    with db_connection(register=False) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT agent_name, project_code, detected_via, skills, plugins, mcp_servers, snapshot_hash, updated_at
+                FROM agent_native_capabilities
+                WHERE agent_name = %s AND project_code IN (%s, '_global')
+                ORDER BY CASE WHEN project_code = %s THEN 0 ELSE 1 END
+                LIMIT 1;
+                """,
+                (norm_agent, proj, proj),
+            )
+            row = cur.fetchone()
+    if not row:
+        return {
+            "status": "not_synced",
+            "agent_name": norm_agent,
+            "project_code": proj,
+            "skills": [],
+            "plugins": [],
+            "mcp_servers": [],
+        }
+    return {
+        "status": "success",
+        "agent_name": row[0],
+        "project_code": row[1],
+        "detected_via": row[2],
+        "skills": row[3] or [],
+        "plugins": row[4] or [],
+        "mcp_servers": row[5] or [],
+        "snapshot_hash": row[6],
+        "updated_at": str(row[7]),
+    }

@@ -87,6 +87,7 @@ _PROFILE_TOOLS = {
         "search_skills",
         "get_skill_details",
         "rate_skill_execution",
+        "get_agent_capabilities",
     },
 }
 
@@ -148,7 +149,7 @@ def install_mcp(app, api):
         "get_cortex_state", "query_memory", "get_memory_status", "list_worker_agents",
         "lookup_symbol", "list_active_tasks", "list_projects", "registry_list_services",
         "registry_discover_tools", "get_graph_status", "query_code_graph", "get_symbol_impact",
-        "recommend_proactive_context", "search_skills", "get_skill_details",
+        "recommend_proactive_context", "search_skills", "get_skill_details", "get_agent_capabilities",
     }
     non_destructive = read_only | {"ensure_project_context", "get_repo_map", "sync_code_graph", "rate_skill_execution", "upsert_wiki_skill"}
 
@@ -233,7 +234,10 @@ def install_mcp(app, api):
             }
         elif name == "recommend_proactive_context":
             r_args = dict(args)
-            r_args.setdefault("agent_name", _resolve_mcp_agent_name())
+            caller = _resolve_mcp_agent_name()
+            r_args.setdefault("agent_name", caller)
+            if caller != "unknown-agent":
+                r_args.setdefault("active_agent", caller)
             fn, positional, kwargs = api["api_recommend_proactive_skills"], [], {
                 "payload": api["ProactiveRecommendPayload"](**r_args),
             }
@@ -283,6 +287,15 @@ def install_mcp(app, api):
             ex_args.setdefault("agent_name", _resolve_mcp_agent_name())
             fn, positional, kwargs = api["api_execute_llm_skill"], [args["slug"]], {
                 "payload": api["SkillExecutePayload"](**ex_args),
+            }
+        elif name == "get_agent_capabilities":
+            fn, positional, kwargs = api["api_get_agent_capabilities"], [args["agent_name"]], {
+                "project_code": args.get("project_code"),
+            }
+        elif name == "sync_agent_capabilities":
+            sc_args = dict(args)
+            fn, positional, kwargs = api["api_sync_agent_capabilities"], [], {
+                "payload": api["AgentCapabilitiesSyncPayload"](**sc_args),
             }
         elif api.get("is_federated_tool_name") and api["is_federated_tool_name"](name):
             caller_for_fed = _resolve_mcp_agent_name()

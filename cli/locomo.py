@@ -991,6 +991,14 @@ def main():
     p_s_ingest.add_argument("--force", action="store_true")
     p_s_ingest.add_argument("--prune", action="store_true")
 
+    # capabilities (Single-Active-Agent Capability Audit)
+    p_cap = subparsers.add_parser("capabilities", help="Audit skill, plugin & MCP bawaan untuk agent aktif saat ini")
+    cap_sub = p_cap.add_subparsers(dest="cap_action")
+    p_c_audit = cap_sub.add_parser("audit", help="Scan & opsional sync kapabilitas agent yang sedang berjalan")
+    p_c_audit.add_argument("--agent", default=None, help="Override nama agent aktif (default: deteksi otomatis)")
+    p_c_audit.add_argument("--code", default=None, help="Scope project_code")
+    p_c_audit.add_argument("--sync", action="store_true", help="Kirim snapshot ke Gateway API")
+
     args = parser.parse_args()
     if args.command == "init":
         init_cmd(args)
@@ -1016,6 +1024,8 @@ def main():
         graph_cmd(args)
     elif args.command == "skills":
         skills_cmd(args)
+    elif args.command == "capabilities":
+        capabilities_cmd(args)
     else:
         parser.print_help()
 
@@ -1106,6 +1116,52 @@ def skills_cmd(args):
     except Exception as e:
         print(f"[-] Skills command gagal: {e}")
         sys.exit(1)
+
+
+def capabilities_cmd(args):
+    action = getattr(args, "cap_action", None)
+    if action != "audit":
+        print("Gunakan: locomo capabilities audit [--agent <nama>] [--code <proj>] [--sync]")
+        sys.exit(2)
+    try:
+        from agent_probe import probe_active_agent_capabilities
+    except ImportError:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from agent_probe import probe_active_agent_capabilities
+
+    res = probe_active_agent_capabilities(
+        explicit_agent=args.agent,
+        workspace_path=os.getcwd(),
+    )
+    if res.get("status") != "success":
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+        sys.exit(1)
+
+    if args.sync:
+        code = args.code or get_current_project_code()
+        body = {
+            "agent_name": res["agent_name"],
+            "project_code": code,
+            "detected_via": res["detected_via"],
+            "skills": res["skills"],
+            "plugins": res["plugins"],
+            "mcp_servers": res["mcp_servers"],
+            "snapshot_hash": res["snapshot_hash"],
+        }
+        req = urllib.request.Request(
+            f"{GATEWAY_URL}/agents/capabilities/sync",
+            data=json.dumps(body).encode("utf-8"),
+            headers=_auth_headers({"Content-Type": "application/json", "X-Agent-Name": res["agent_name"]}),
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                res["gateway_sync"] = json.loads(resp.read().decode("utf-8"))
+        except Exception as e:
+            print(f"[-] Gagal sync kapabilitas ke Gateway: {e}")
+            sys.exit(1)
+
+    print(json.dumps(res, indent=2, ensure_ascii=False))
 
 
 def graph_cmd(args):

@@ -25,7 +25,8 @@ from domains.agents.models import (
 from domains.agents.router import (
     api_list_worker_agents, api_delegate_task, api_create_task,
     api_claim_task, api_report_heartbeat, api_complete_task,
-    api_list_tasks, api_list_projects, api_check_agents_health
+    api_list_tasks, api_list_projects, api_check_agents_health,
+    AgentCapabilitiesSyncPayload, api_sync_agent_capabilities, api_get_agent_capabilities,
 )
 
 from domains.models_engine.models import SemanticAskPayload, SemanticSearchPayload
@@ -122,6 +123,9 @@ def build_mcp_api_registry():
         "ToolLogPayload": ToolLogPayload,
 
         "AgentDelegatePayload": AgentDelegatePayload,
+        "AgentCapabilitiesSyncPayload": AgentCapabilitiesSyncPayload,
+        "api_sync_agent_capabilities": api_sync_agent_capabilities,
+        "api_get_agent_capabilities": api_get_agent_capabilities,
         "TaskCreatePayload": TaskCreatePayload,
         "TaskClaimPayload": TaskClaimPayload,
         "TaskHeartbeatPayload": TaskHeartbeatPayload,
