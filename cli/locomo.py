@@ -75,11 +75,29 @@ def _read_key_from_env_file(env_file: str) -> str:
     return ""
 
 
+def _is_dev_gateway(url: str) -> bool:
+    env_name = os.getenv("LOCOMO_ENV", "").strip().lower()
+    if env_name in ("dev", "development"):
+        return True
+    return ":8100" in (url or "")
+
+
 def _resolve_bearer_token() -> str:
-    for var in ("LOCOMO_PRINCIPAL_TOKEN", "COGNITIVE_API_KEY", "LOCOMO_API_KEY"):
+    is_dev = _is_dev_gateway(GATEWAY_URL)
+    env_vars = (
+        ("LOCOMO_DEV_API_KEY", "LOCOMO_PRINCIPAL_TOKEN", "COGNITIVE_API_KEY", "LOCOMO_API_KEY")
+        if is_dev
+        else ("LOCOMO_PRINCIPAL_TOKEN", "COGNITIVE_API_KEY", "LOCOMO_API_KEY")
+    )
+    for var in env_vars:
         val = os.getenv(var, "").strip()
         if val:
             return val
+
+    if is_dev:
+        dev_env = os.path.expanduser(os.getenv("LOCOMO_DEV_ENV_FILE", "~/.locomo.agent-dev/drivers/.env"))
+        return _read_key_from_env_file(dev_env)
+
     candidates = [os.path.expanduser(os.getenv("LOCOMO_ENV_FILE", "~/.locomo.agent/drivers/.env"))]
     # On Windows Mirror Bridge, read SSoT drivers/.env over WSL2 UNC path (zero duplicate secrets on Windows)
     if os.name == "nt":

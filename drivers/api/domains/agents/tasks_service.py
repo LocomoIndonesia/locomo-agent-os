@@ -1,0 +1,735 @@
+"""domains/agents/tasks_service.py — Service & DB layer for Task Orchestration, Projects, Locks & Capabilities."""
+from __future__ import annotations
+
+import json
+import logging
+import threading
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from fastapi import HTTPException
+from psycopg2.extras import Json
+
+from core.config import settings
+from core.database import db_connection
+from domains.agents.file_locks import (
+    acquire_locks,
+    list_active_locks,
+    release_locks,
+    renew_locks_for_task,
+    transfer_locks,
+)
+from domains.agents.role_loader import get_role, infer_role, match_wiki_skills_for_task
+from domains.agents.service import select_agent_for_task
+from kernel.policy import finalize_permit
+
+logger = logging.getLogger(__name__)
+
+
+def run_verifier_gate_packs(
+    project_code: str,
+    workspace_path: Optional[str],
+    changed_files: Optional[List[str]],
+    writable_paths: Optional[List[str]],
+) -> Dict[str, Any]:
+    """Run pure, non-shell VerifierGatePack checks (diff_scope + static_rule)."""
+    from kernel.packs import check_diff_scope, check_static_rules, load_all_packs
+
+    ws = Path(workspace_path) if workspace_path else None
+    ws_visible = bool(ws and ws.is_dir())
+    packs = load_all_packs(
+        project_code=project_code,
+        locomo_home=settings.LOCOMO_HOME,
+        workspace_path=str(ws) if ws_visible else None,
+    )
+    gates = [g for vp in packs.get("verifiers") or [] for g in vp.gates]
+    blocking_failures: List[Dict[str, Any]] = []
+    warnings: List[Dict[str, Any]] = []
+
+    if changed_files and writable_paths:
+        scope_res = check_diff_scope(changed_files, writable_paths)
+        if not scope_res["passed"]:
+            diff_blocking = any(g.blocking for g in gates if g.type == "envelope_check") or True
+            item = {
+                "gate_id": "diff_scope",
+                "passed": False,
+                "blocking": diff_blocking,
+                "violations": scope_res["violations"],
+            }
+            (blocking_failures if diff_blocking else warnings).append(item)
+
+    static_status = "skipped_host_only"
+    if ws_visible and ws is not None:
+        static_status = "executed"
+        for finding in check_static_rules(ws, gates):
+            if not finding["passed"]:
+                (blocking_failures if finding["blocking"] else warnings).append(finding)
+
+    return {
+        "passed": len(blocking_failures) == 0,
+        "static_rules_status": static_status,
+        "blocking_failures": blocking_failures,
+        "warnings": warnings,
+    }
+
+
+def create_task(data: Any, locomo_home: str) -> Dict[str, Any]:
+    with db_connection(register=False) as conn:
+        assigned_agent = data.target_agent
+        fallback_chain = data.fallback_chain or []
+        assigned_model = None
+
+        if not assigned_agent:
+            match_res = select_agent_for_task(conn, data.required_capabilities, data.complexity_score or 1)
+            if match_res:
+                assigned_agent = match_res["agent_id"]
+                assigned_model = match_res.get("assigned_model")
+                if not fallback_chain:
+                    fallback_chain = [c for c in match_res.get("candidates", []) if c != assigned_agent]
+            else:
+                assigned_agent = "agy"
+
+        resolved_role = data.role or infer_role(locomo_home, data.label, data.required_capabilities)
+        role_profile = get_role(locomo_home, resolved_role)
+        suggested_skills = match_wiki_skills_for_task(conn, data.label, resolved_role, limit=3)
+        primary_skill = suggested_skills[0]["slug"] if suggested_skills else None
+        resolved_model = data.model or assigned_model
+        resolved_harness = data.harness or assigned_agent
+        resolved_model_str = resolved_model.get("model") if isinstance(resolved_model, dict) else resolved_model
+
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO task_registry
+                    (project_code, label, status, worker_id, worker_kind, complexity_score,
+                     required_capabilities, fallback_chain, skill_used,
+                     assigned_role, assigned_harness, assigned_model,
+                     spec_ref, acceptance_criteria, verifier_cmd)
+                VALUES (%s, %s, 'PENDING', %s, 'cli', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                RETURNING task_id, project_code, label, status, worker_id, complexity_score,
+                          required_capabilities, fallback_chain, created_at, skill_used, fencing_token;
+                """,
+                (
+                    data.project_code, data.label, assigned_agent, data.complexity_score or 1,
+                    Json(data.required_capabilities or []), Json(fallback_chain), primary_skill,
+                    resolved_role, resolved_harness, resolved_model_str,
+                    data.spec_ref, Json(data.acceptance_criteria or []), data.verifier_cmd,
+                ),
+            )
+            row = cur.fetchone()
+        conn.commit()
+
+    return {
+        "status": "success",
+        "task": {
+            "task_id": str(row[0]),
+            "project_code": row[1],
+            "label": row[2],
+            "status": row[3],
+            "assigned_worker": row[4],
+            "assignment": {"harness": resolved_harness, "model": resolved_model, "role": resolved_role},
+            "role_profile": role_profile,
+            "skill_used": row[9],
+            "suggested_skills": suggested_skills,
+            "spec_ref": data.spec_ref,
+            "acceptance_criteria": data.acceptance_criteria or [],
+            "verifier_cmd": data.verifier_cmd,
+            "fencing_token": row[10],
+            "complexity_score": row[5],
+            "required_capabilities": row[6],
+            "fallback_chain": row[7],
+            "assigned_model": resolved_model,
+            "created_at": str(row[8]),
+        },
+    }
+
+
+def claim_next_task(project_code: str, worker_id: str, worktree_path: Optional[str]) -> Dict[str, Any]:
+    with db_connection(register=False) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT task_id, project_code, label
+                FROM task_registry
+                WHERE status IN ('PENDING', 'STALE') AND project_code = %s
+                ORDER BY created_at ASC
+                FOR UPDATE SKIP LOCKED
+                LIMIT 1;
+                """,
+                (project_code,),
+            )
+            cand = cur.fetchone()
+            if not cand:
+                conn.commit()
+                return {"status": "empty", "task": None}
+
+            task_id, p_code, _label = cand
+            cur.execute(
+                """
+                UPDATE task_registry
+                SET status = 'IN_PROGRESS',
+                    worker_id = %s,
+                    fencing_token = COALESCE(fencing_token, 0) + 1,
+                    worktree_path = COALESCE(%s, worktree_path),
+                    last_heartbeat = NOW()
+                WHERE task_id = %s
+                RETURNING task_id, project_code, label, status, worker_id, fencing_token,
+                          last_heartbeat, spec_ref, acceptance_criteria, verifier_cmd;
+                """,
+                (worker_id, worktree_path, task_id),
+            )
+            row = cur.fetchone()
+            cur.execute(
+                """
+                INSERT INTO worker_attempts (task_id, project_code, worker_id, fencing_token, status, worktree_path)
+                VALUES (%s, %s, %s, %s, 'RUNNING', %s)
+                RETURNING attempt_id;
+                """,
+                (task_id, p_code, worker_id, row[5], worktree_path),
+            )
+            attempt_id = cur.fetchone()[0]
+            cur.execute("UPDATE task_registry SET attempt_id = %s WHERE task_id = %s;", (attempt_id, task_id))
+        conn.commit()
+
+    return {
+        "status": "success",
+        "task_id": str(row[0]),
+        "attempt_id": str(attempt_id),
+        "project_code": row[1],
+        "label": row[2],
+        "task_status": row[3],
+        "worker_id": row[4],
+        "fencing_token": int(row[5]),
+        "last_heartbeat": str(row[6]),
+        "spec_ref": row[7],
+        "acceptance_criteria": row[8] or [],
+        "verifier_cmd": row[9],
+    }
+
+
+def get_task_project_code(task_id: str) -> Optional[str]:
+    with db_connection(register=False) as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT project_code FROM task_registry WHERE task_id = %s;", (task_id,))
+            row = cur.fetchone()
+    return row[0] if row else None
+
+
+def claim_task(task_id: str, worker_id: str, worktree_path: Optional[str]) -> Dict[str, Any]:
+    with db_connection(register=False) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE task_registry
+                SET status = 'IN_PROGRESS',
+                    worker_id = %s,
+                    fencing_token = COALESCE(fencing_token, 0) + 1,
+                    worktree_path = COALESCE(%s, worktree_path),
+                    last_heartbeat = NOW()
+                WHERE task_id = %s AND status IN ('PENDING', 'STALE')
+                RETURNING task_id, project_code, label, status, worker_id, last_heartbeat, fencing_token;
+                """,
+                (worker_id, worktree_path, task_id),
+            )
+            row = cur.fetchone()
+            if not row:
+                conn.commit()
+                raise HTTPException(status_code=409, detail="Task tidak dapat di-claim (mungkin sudah diambil atau selesai).")
+
+            cur.execute(
+                """
+                INSERT INTO worker_attempts (task_id, project_code, worker_id, fencing_token, status, worktree_path)
+                VALUES (%s, %s, %s, %s, 'RUNNING', %s)
+                RETURNING attempt_id;
+                """,
+                (row[0], row[1], worker_id, row[6], worktree_path),
+            )
+            attempt_id = cur.fetchone()[0]
+            cur.execute("UPDATE task_registry SET attempt_id = %s WHERE task_id = %s;", (attempt_id, row[0]))
+        conn.commit()
+
+    return {
+        "status": "success",
+        "task_id": str(row[0]),
+        "attempt_id": str(attempt_id),
+        "project_code": row[1],
+        "label": row[2],
+        "task_status": row[3],
+        "worker_id": row[4],
+        "fencing_token": int(row[6]),
+        "last_heartbeat": str(row[5]),
+    }
+
+
+def report_heartbeat(task_id: str, fencing_token: int, policy_fn) -> Dict[str, Any]:
+    with db_connection(register=False) as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT project_code FROM task_registry WHERE task_id = %s;", (task_id,))
+            task_meta = cur.fetchone()
+            if not task_meta:
+                conn.commit()
+                raise HTTPException(status_code=404, detail="Task tidak ditemukan.")
+            policy_fn(task_meta[0])
+            cur.execute(
+                """
+                UPDATE task_registry
+                SET last_heartbeat = NOW()
+                WHERE task_id = %s AND status = 'IN_PROGRESS' AND fencing_token = %s
+                RETURNING task_id, last_heartbeat, fencing_token;
+                """,
+                (task_id, fencing_token),
+            )
+            row = cur.fetchone()
+            conn.commit()
+        if not row:
+            raise HTTPException(
+                status_code=409,
+                detail="Heartbeat ditolak: task tidak IN_PROGRESS atau fencing_token kedaluwarsa (stale worker).",
+            )
+        renewed_locks = renew_locks_for_task(conn, task_id)
+    return {
+        "status": "success",
+        "task_id": str(row[0]),
+        "fencing_token": int(row[2]),
+        "last_heartbeat": str(row[1]),
+        "renewed_locks": renewed_locks,
+    }
+
+
+def recover_task(task_id: str, reason: Optional[str], policy_fn) -> Dict[str, Any]:
+    with db_connection(register=False) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT task_id, project_code, fencing_token, retry_count, attempt_id
+                FROM task_registry
+                WHERE task_id = %s AND status = 'IN_PROGRESS'
+                FOR UPDATE;
+                """,
+                (task_id,),
+            )
+            t = cur.fetchone()
+            if not t:
+                conn.commit()
+                raise HTTPException(status_code=404, detail="Task tidak sedang IN_PROGRESS.")
+            t_id, p_code, _cur_token, retries, attempt_id = t
+            policy_fn(p_code)
+
+            new_retries = (retries or 0) + 1
+            new_status = "BLOCKED" if new_retries >= 3 else "STALE"
+            if attempt_id:
+                cur.execute(
+                    """
+                    UPDATE worker_attempts
+                    SET status = 'INTERRUPTED', error_summary = %s, ended_at = NOW()
+                    WHERE attempt_id = %s;
+                    """,
+                    (reason, attempt_id),
+                )
+            cur.execute(
+                """
+                UPDATE task_registry
+                SET status = %s, retry_count = %s, worker_id = NULL
+                WHERE task_id = %s
+                RETURNING task_id, status, retry_count, fencing_token;
+                """,
+                (new_status, new_retries, t_id),
+            )
+            updated = cur.fetchone()
+        conn.commit()
+    return {
+        "status": "success",
+        "task_id": str(updated[0]),
+        "task_status": updated[1],
+        "retry_count": updated[2],
+        "last_fencing_token": int(updated[3]),
+        "next_action": "ESCALATION_GATE" if new_status == "BLOCKED" else "READY_FOR_SUBSTITUTION",
+    }
+
+
+def complete_task(data: Any, policy_fn) -> Dict[str, Any]:
+    with db_connection(register=False) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT task_id, project_code, label, status, fencing_token, attempt_id, verifier_cmd, worker_id
+                FROM task_registry
+                WHERE task_id = %s
+                FOR UPDATE;
+                """,
+                (data.task_id,),
+            )
+            existing = cur.fetchone()
+            if not existing:
+                conn.commit()
+                raise HTTPException(status_code=404, detail="Task tidak ditemukan.")
+
+            _, p_code, _label, cur_status, active_token, attempt_id, verifier_cmd, active_worker = existing
+            if cur_status != "IN_PROGRESS":
+                conn.commit()
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Task tidak dapat diselesaikan karena berstatus '{cur_status}' (wajib IN_PROGRESS).",
+                )
+            if int(data.fencing_token) != int(active_token or 0):
+                conn.commit()
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Stale fencing_token ({data.fencing_token} != aktif {active_token}) ditolak — hasil worker lama dibuang.",
+                )
+            if data.worker_id and active_worker and data.worker_id != active_worker:
+                conn.commit()
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Worker mismatch: task sedang dipegang oleh '{active_worker}', bukan '{data.worker_id}'.",
+                )
+
+            decision = policy_fn(p_code)
+            target_status = (data.status or "COMPLETED").upper()
+
+            if target_status == "COMPLETED" and (verifier_cmd or data.verifier_exit_code is not None):
+                if data.verifier_exit_code is None or int(data.verifier_exit_code) != 0:
+                    cur.execute(
+                        "UPDATE task_registry SET verifier_exit_code = %s, verifier_output = %s WHERE task_id = %s;",
+                        (data.verifier_exit_code, (data.verifier_output or "")[:2000], data.task_id),
+                    )
+                    conn.commit()
+                    if decision.permit_id:
+                        finalize_permit(
+                            decision.permit_id,
+                            "rejected",
+                            evidence={
+                                "task_id": str(data.task_id),
+                                "verifier_exit_code": data.verifier_exit_code,
+                                "reason": "verifier_gate_failed",
+                            },
+                        )
+                    raise HTTPException(
+                        status_code=422,
+                        detail=f"Verifier Gate gagal: status COMPLETED ditolak (verifier_exit_code={data.verifier_exit_code}, wajib 0).",
+                    )
+
+            verifier_pack_report = None
+            if target_status == "COMPLETED" and p_code:
+                cur.execute("SELECT wsl_path FROM os_projects WHERE project_code = %s LIMIT 1;", (p_code,))
+                proj_row = cur.fetchone()
+                ws_path = proj_row[0] if proj_row else None
+                verifier_pack_report = run_verifier_gate_packs(
+                    project_code=p_code,
+                    workspace_path=ws_path,
+                    changed_files=data.changed_files,
+                    writable_paths=data.writable_paths,
+                )
+                if not verifier_pack_report["passed"]:
+                    conn.commit()
+                    if decision.permit_id:
+                        finalize_permit(
+                            decision.permit_id,
+                            "rejected",
+                            evidence={
+                                "task_id": str(data.task_id),
+                                "reason": "verifier_pack_gate_failed",
+                                "blocking_failures": verifier_pack_report["blocking_failures"],
+                            },
+                        )
+                    raise HTTPException(
+                        status_code=409,
+                        detail={
+                            "error": "verifier_pack_gate_failed",
+                            "blocking_failures": verifier_pack_report["blocking_failures"],
+                            "warnings": verifier_pack_report["warnings"],
+                        },
+                    )
+
+            cur.execute(
+                """
+                UPDATE task_registry
+                SET status = %s,
+                    verifier_exit_code = COALESCE(%s, verifier_exit_code),
+                    verifier_output = COALESCE(%s, verifier_output),
+                    completed_at = CASE WHEN %s = 'COMPLETED' THEN NOW() ELSE completed_at END
+                WHERE task_id = %s
+                RETURNING task_id, project_code, label, status, completed_at, fencing_token;
+                """,
+                (
+                    target_status,
+                    data.verifier_exit_code,
+                    (data.verifier_output or "")[:2000] if data.verifier_output else None,
+                    target_status,
+                    data.task_id,
+                ),
+            )
+            row = cur.fetchone()
+            if attempt_id:
+                cur.execute(
+                    "UPDATE worker_attempts SET status = %s, ended_at = NOW(), error_summary = %s WHERE attempt_id = %s;",
+                    (target_status, None if target_status == "COMPLETED" else (data.result_summary or "")[:500], attempt_id),
+                )
+        conn.commit()
+
+    if decision.permit_id:
+        finalize_permit(
+            decision.permit_id,
+            "committed",
+            evidence={
+                "task_id": str(row[0]),
+                "status": target_status,
+                "verifier_exit_code": data.verifier_exit_code,
+                "verifier_warnings": (verifier_pack_report or {}).get("warnings") or [],
+            },
+        )
+    if data.result_summary and row[1]:
+        try:
+            from domains.cortex.router import LogPayload, append_changelog
+            append_changelog(LogPayload(project_code=row[1], message=f"[Task Completed: {row[2]}] {data.result_summary}"), request=None)
+        except Exception as exc:
+            logger.warning("[CompleteTask Changelog Warning] %s", exc)
+    if row[1] and (row[3] or "").upper() == "COMPLETED":
+        try:
+            from domains.events.service import async_compact_task_events, emit_event
+            emit_event(
+                project_code=row[1],
+                event_type="TASK_STATE",
+                action="TASK_COMPLETED",
+                payload={"task_id": str(row[0]), "label": row[2], "summary": (data.result_summary or "")[:300]},
+                task_id=str(row[0]),
+                source_agent="task_bus",
+            )
+            threading.Thread(target=async_compact_task_events, args=(row[1], str(row[0]), 50), daemon=True).start()
+        except Exception as exc:
+            logger.warning("[CompleteTask Compaction Warning] %s", exc)
+
+    return {
+        "status": "success",
+        "task_id": str(row[0]),
+        "project_code": row[1],
+        "label": row[2],
+        "task_status": row[3],
+        "completed_at": str(row[4]),
+    }
+
+
+def list_tasks(project_code: Optional[str] = None, status: Optional[str] = None) -> Dict[str, Any]:
+    query = """
+        SELECT task_id, project_code, label, status, worker_id, complexity_score,
+               required_capabilities, fallback_chain, retry_count, last_heartbeat, created_at, completed_at
+        FROM task_registry
+        WHERE 1=1
+    """
+    params: list = []
+    if project_code:
+        query += " AND project_code = %s"
+        params.append(project_code)
+    if status:
+        query += " AND status = %s"
+        params.append(status)
+    query += " ORDER BY created_at DESC LIMIT 50"
+
+    with db_connection(register=False) as conn:
+        with conn.cursor() as cur:
+            cur.execute(query, tuple(params))
+            rows = cur.fetchall()
+    tasks = [
+        {
+            "task_id": str(r[0]),
+            "project_code": r[1],
+            "label": r[2],
+            "status": r[3],
+            "worker_id": r[4],
+            "complexity_score": r[5],
+            "required_capabilities": r[6],
+            "fallback_chain": r[7],
+            "retry_count": r[8],
+            "last_heartbeat": str(r[9]) if r[9] else None,
+            "created_at": str(r[10]),
+            "completed_at": str(r[11]) if r[11] else None,
+        }
+        for r in rows
+    ]
+    return {"status": "success", "count": len(tasks), "tasks": tasks}
+
+
+def handoff_task(task_id: str, to_agent: str, reason: Optional[str], context_bundle: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    with db_connection(register=False) as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT task_id, project_code, label, status, worker_id FROM task_registry WHERE task_id = %s;", (task_id,))
+            row = cur.fetchone()
+            if not row:
+                raise HTTPException(status_code=404, detail=f"Task {task_id} tidak ditemukan.")
+            if row[3] not in ("IN_PROGRESS", "PENDING"):
+                raise HTTPException(status_code=400, detail=f"Task berstatus '{row[3]}', tidak dapat di-handoff.")
+            old_worker = row[4] or "unknown"
+            transferred_locks = transfer_locks(conn, old_worker, to_agent, task_id, project_code=row[1])
+            cur.execute(
+                """
+                UPDATE task_registry
+                SET worker_id = %s, handoff_from = %s, last_heartbeat = NOW()
+                WHERE task_id = %s
+                RETURNING task_id, project_code, label, status, worker_id, handoff_from;
+                """,
+                (to_agent, old_worker, task_id),
+            )
+            updated = cur.fetchone()
+        conn.commit()
+    return {
+        "status": "success",
+        "task_id": str(updated[0]),
+        "project_code": updated[1],
+        "label": updated[2],
+        "from_agent": old_worker,
+        "to_agent": to_agent,
+        "transferred_locks": transferred_locks,
+        "reason": reason,
+        "context_bundle": context_bundle or {},
+    }
+
+
+def list_projects() -> Dict[str, Any]:
+    with db_connection(register=False) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT project_code, project_name, wsl_path, windows_path, description, created_at,
+                       COALESCE(project_role, 'standalone'), parent_project_code, workspace_root,
+                       COALESCE(context_boundary, '{}'::jsonb), last_agent_at
+                FROM os_projects
+                ORDER BY project_code ASC
+                """
+            )
+            rows = cur.fetchall()
+    projects = [
+        {
+            "project_code": r[0],
+            "project_name": r[1],
+            "wsl_path": r[2] or "",
+            "windows_path": r[3] or "",
+            "description": r[4] or "",
+            "created_at": str(r[5]) if r[5] else "",
+            "project_role": r[6] or "standalone",
+            "parent_project_code": r[7],
+            "workspace_root": r[8],
+            "context_boundary": r[9] or {},
+            "last_agent_at": str(r[10]) if r[10] else None,
+        }
+        for r in rows
+    ]
+    return {"status": "success", "count": len(projects), "projects": projects}
+
+
+def sync_agent_capabilities(payload: Any) -> Dict[str, Any]:
+    proj = (payload.project_code or "_global").strip() or "_global"
+    norm_agent = payload.agent_name.strip().lower()[:64]
+    with db_connection(register=False) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO agent_native_capabilities (
+                    agent_name, project_code, detected_via, skills, plugins, mcp_servers, snapshot_hash, updated_at
+                ) VALUES (%s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb, %s, CURRENT_TIMESTAMP)
+                ON CONFLICT (agent_name, project_code) DO UPDATE SET
+                    detected_via  = EXCLUDED.detected_via,
+                    skills        = EXCLUDED.skills,
+                    plugins       = EXCLUDED.plugins,
+                    mcp_servers   = EXCLUDED.mcp_servers,
+                    snapshot_hash = EXCLUDED.snapshot_hash,
+                    updated_at    = CURRENT_TIMESTAMP
+                RETURNING updated_at;
+                """,
+                (
+                    norm_agent,
+                    proj,
+                    payload.detected_via[:64],
+                    json.dumps(payload.skills),
+                    json.dumps(payload.plugins),
+                    json.dumps(payload.mcp_servers),
+                    payload.snapshot_hash[:64],
+                ),
+            )
+            updated_at = cur.fetchone()[0]
+        conn.commit()
+    return {
+        "status": "synced",
+        "agent_name": norm_agent,
+        "project_code": proj,
+        "counts": {
+            "skills": len(payload.skills),
+            "plugins": len(payload.plugins),
+            "mcp_servers": len(payload.mcp_servers),
+        },
+        "updated_at": str(updated_at),
+    }
+
+
+def get_agent_capabilities(agent_name: str, project_code: Optional[str] = None) -> Dict[str, Any]:
+    norm_agent = agent_name.strip().lower()[:64]
+    proj = (project_code or "_global").strip() or "_global"
+    with db_connection(register=False) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT agent_name, project_code, detected_via, skills, plugins, mcp_servers, snapshot_hash, updated_at
+                FROM agent_native_capabilities
+                WHERE agent_name = %s AND project_code IN (%s, '_global')
+                ORDER BY CASE WHEN project_code = %s THEN 0 ELSE 1 END
+                LIMIT 1;
+                """,
+                (norm_agent, proj, proj),
+            )
+            row = cur.fetchone()
+    if not row:
+        return {
+            "status": "not_synced",
+            "agent_name": norm_agent,
+            "project_code": proj,
+            "skills": [],
+            "plugins": [],
+            "mcp_servers": [],
+        }
+    return {
+        "status": "success",
+        "agent_name": row[0],
+        "project_code": row[1],
+        "detected_via": row[2],
+        "skills": row[3] or [],
+        "plugins": row[4] or [],
+        "mcp_servers": row[5] or [],
+        "snapshot_hash": row[6],
+        "updated_at": str(row[7]),
+    }
+
+
+def record_project_agent(conn, project_code: str, agent_name: str) -> None:
+    if not project_code or not agent_name:
+        return
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE os_projects SET last_agent = %s, last_agent_at = CURRENT_TIMESTAMP WHERE project_code = %s;",
+                (agent_name, project_code),
+            )
+        conn.commit()
+    except Exception as exc:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        logger.warning("[Record Agent Error] %s: %s", project_code, exc)
+
+
+def acquire_file_locks(files: List[str], agent_id: str, project_code: str, task_id: Optional[str], ttl_seconds: int) -> Dict[str, Any]:
+    with db_connection(register=False) as conn:
+        res = acquire_locks(conn, files, agent_id, project_code, task_id, ttl_seconds)
+        if res.get("status") == "conflict":
+            raise HTTPException(status_code=409, detail=res)
+        return res
+
+
+def release_file_locks(files: Optional[List[str]], agent_id: str, project_code: str) -> Dict[str, Any]:
+    with db_connection(register=False) as conn:
+        return release_locks(conn, files, agent_id, project_code)
+
+
+def list_file_locks(project_code: Optional[str] = None) -> Dict[str, Any]:
+    with db_connection(register=False) as conn:
+        locks = list_active_locks(conn, project_code)
+        return {"status": "success", "count": len(locks), "locks": locks}

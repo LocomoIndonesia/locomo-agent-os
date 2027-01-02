@@ -6,8 +6,7 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from core.audit_chain import list_audit_events, verify_audit_chain
-from core.policy import PolicyViolation
-from kernel.policy import PolicyRequest, evaluate_pre_execution
+from kernel.policy import PolicyRequest, PolicyViolation, evaluate_pre_execution
 from domains.registry.federation import invoke_federated_tool
 from domains.registry.models import (
     BindingUpsertPayload,

@@ -15,7 +15,11 @@ from typing import Dict, Any, List, Tuple
 try:
     from utils.ignore_rules import is_ignored_dir, is_source_code_file
 except ImportError:
-    IGNORED_DIRS = {".git", "node_modules", "vendor", "bin", "obj", "__pycache__", ".venv", "venv", "dist", "build", ".next"}
+    IGNORED_DIRS = {
+        ".git", "node_modules", "vendor", "bin", "obj", "__pycache__", ".venv", "venv",
+        "dist", "build", ".next", ".agents", ".docs", ".db-migrations", ".reports",
+        ".scratch", ".locomo-cache",
+    }
     CODE_EXTS = {".py", ".php", ".ts", ".tsx", ".js", ".jsx", ".cs", ".go"}
     def is_ignored_dir(name: str) -> bool:
         return name in IGNORED_DIRS or name.startswith(".")
