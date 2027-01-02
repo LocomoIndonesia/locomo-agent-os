@@ -25,7 +25,8 @@ from domains.agents.models import (
 from domains.agents.router import (
     api_list_worker_agents, api_delegate_task, api_create_task,
     api_claim_task, api_report_heartbeat, api_complete_task,
-    api_list_tasks, api_list_projects, api_check_agents_health
+    api_list_tasks, api_list_projects, api_check_agents_health,
+    AgentCapabilitiesSyncPayload, api_sync_agent_capabilities, api_get_agent_capabilities,
 )
 
 from domains.models_engine.models import SemanticAskPayload, SemanticSearchPayload
@@ -35,6 +36,30 @@ from domains.registry.models import ToolDiscoverPayload, ToolInvokePayload
 from domains.registry.router import api_list_services, api_discover_tools, api_invoke_tool
 from domains.registry.service import list_eager_mcp_tools
 from domains.registry.federation import invoke_federated_tool, is_federated_tool_name
+from domains.graph.models import GraphQueryPayload, GraphSyncPayload
+from domains.graph.router import (
+    api_graph_impact,
+    api_graph_query,
+    api_graph_status,
+    api_graph_sync,
+)
+from domains.skills.models import (
+    ProactiveRecommendPayload,
+    SkillCreatePayload,
+    SkillExecutePayload,
+    SkillRatePayload,
+    SkillUpdatePayload,
+)
+from domains.skills.router import (
+    api_create_skill,
+    api_delete_skill,
+    api_execute_llm_skill,
+    api_get_skill_details,
+    api_rate_skill_execution,
+    api_recommend_proactive_skills,
+    api_search_skills,
+    api_update_skill,
+)
 
 def build_mcp_api_registry():
     """
@@ -98,6 +123,9 @@ def build_mcp_api_registry():
         "ToolLogPayload": ToolLogPayload,
 
         "AgentDelegatePayload": AgentDelegatePayload,
+        "AgentCapabilitiesSyncPayload": AgentCapabilitiesSyncPayload,
+        "api_sync_agent_capabilities": api_sync_agent_capabilities,
+        "api_get_agent_capabilities": api_get_agent_capabilities,
         "TaskCreatePayload": TaskCreatePayload,
         "TaskClaimPayload": TaskClaimPayload,
         "TaskHeartbeatPayload": TaskHeartbeatPayload,
@@ -115,4 +143,27 @@ def build_mcp_api_registry():
         "is_federated_tool_name": is_federated_tool_name,
         "ToolDiscoverPayload": ToolDiscoverPayload,
         "ToolInvokePayload": ToolInvokePayload,
+
+        # Apache AGE Graph DB & Hybrid GraphRAG
+        "api_graph_status": api_graph_status,
+        "api_graph_sync": api_graph_sync,
+        "api_graph_query": api_graph_query,
+        "api_graph_impact": api_graph_impact,
+        "GraphQueryPayload": GraphQueryPayload,
+        "GraphSyncPayload": GraphSyncPayload,
+
+        # WikiSkills CRUD & Proactive Smart Brain
+        "api_search_skills": api_search_skills,
+        "api_get_skill_details": api_get_skill_details,
+        "api_create_skill": api_create_skill,
+        "api_update_skill": api_update_skill,
+        "api_delete_skill": api_delete_skill,
+        "api_rate_skill_execution": api_rate_skill_execution,
+        "api_recommend_proactive_skills": api_recommend_proactive_skills,
+        "api_execute_llm_skill": api_execute_llm_skill,
+        "ProactiveRecommendPayload": ProactiveRecommendPayload,
+        "SkillCreatePayload": SkillCreatePayload,
+        "SkillUpdatePayload": SkillUpdatePayload,
+        "SkillRatePayload": SkillRatePayload,
+        "SkillExecutePayload": SkillExecutePayload,
     }

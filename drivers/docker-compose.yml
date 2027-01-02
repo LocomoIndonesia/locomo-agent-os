@@ -6,7 +6,10 @@ name: locomo-agent-gateway
 services:
   pgvector-db:
     container_name: locomo-pgvector-db
-    image: pgvector/pgvector:pg15
+    image: locomo-pg-age:pg15
+    build:
+      context: .
+      dockerfile: pg-age-vector.Dockerfile
     volumes:
       - locomo_pg_data:/var/lib/postgresql/data
       - ./init-db.sql:/docker-entrypoint-initdb.d/init-db.sql

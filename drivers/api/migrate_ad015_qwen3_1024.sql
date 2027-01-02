@@ -15,6 +15,7 @@ CREATE INDEX IF NOT EXISTS idx_cognitive_memories_content_hash
 
 -- 2. wiki_skill_embeddings
 ALTER TABLE wiki_skill_embeddings
+  ALTER COLUMN embedding DROP NOT NULL,
   ADD COLUMN IF NOT EXISTS embedding_v2       VECTOR(1024),
   ADD COLUMN IF NOT EXISTS embedding_v2_model TEXT;
 

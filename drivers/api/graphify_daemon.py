@@ -15,6 +15,7 @@ import sys
 import time
 import json
 import asyncio
+import re
 from datetime import datetime
 from typing import Dict, Any, List, Optional
 
@@ -89,10 +90,11 @@ async def graphify_daemon_loop(get_db_conn_func, locomo_home: str, scan_interval
     print(f"[Graphify Daemon] Background File Watcher aktif (interval: {scan_interval}s).")
     scanners: Dict[str, ProjectFileScanner] = {}
     warned_unmounted = False
+    active_interval = scan_interval
 
     while True:
         try:
-            await asyncio.sleep(scan_interval)
+            await asyncio.sleep(active_interval)
             conn = get_db_conn_func(register=False)
             cur = conn.cursor()
             cur.execute("SELECT project_code, wsl_path, windows_path FROM os_projects;")
@@ -118,9 +120,14 @@ async def graphify_daemon_loop(get_db_conn_func, locomo_home: str, scan_interval
                     print(f"[Graphify Daemon] Perubahan file terdeteksi pada '{code}'. Mengkompilasi AST & symbols.json...")
                     _recompile_project_context(code, target_dir, locomo_home)
 
-            if missing_count > 0 and not warned_unmounted:
-                warned_unmounted = True
-                print(f"[Graphify Daemon] WARNING: {missing_count}/{len(projects)} path proyek tidak terlihat dari dalam container. Gunakan host-side watcher (scripts/locomo_host_watcher.py) atau CLI `locomo scan` (Zero Docker Mount).")
+            if projects and missing_count == len(projects):
+                # Zero-Docker-Mount mode: back off to 300s so container doesn't spin every 15s
+                active_interval = max(scan_interval, 300)
+                if not warned_unmounted:
+                    warned_unmounted = True
+                    print(f"[Graphify Daemon] INFO: {missing_count}/{len(projects)} path proyek di host (Zero Docker Mount). Backoff {active_interval}s; pemindaian ditangani scripts/locomo_host_watcher.py & `locomo scan`.")
+            else:
+                active_interval = scan_interval
 
         except asyncio.CancelledError:
             print("[Graphify Daemon] Watcher dimatikan.")
@@ -156,6 +163,86 @@ def _recompile_project_context(project_code: str, project_dir: str, locomo_home:
         print(f"[Graphify Daemon] Gagal recompile context '{project_code}': {e}")
 
 
+def _tokenize_focus(task_focus: Optional[str]) -> List[str]:
+    if not task_focus:
+        return []
+    return [t for t in re.findall(r"[A-Za-z0-9_]{2,}", task_focus.lower()) if len(t) >= 2]
+
+
+def _match_symbols_for_focus(
+    symbols_data: Dict[str, Any],
+    task_focus: Optional[str],
+    limit: int = 12,
+) -> List[Dict[str, Any]]:
+    syms = symbols_data.get("symbols") or []
+    tokens = _tokenize_focus(task_focus)
+    if not syms or not tokens:
+        return []
+    scored = []
+    for sym in syms:
+        name = str(sym.get("name") or "")
+        fpath = str(sym.get("file") or "")
+        hay = f"{name} {fpath}".lower()
+        hits = sum(1 for t in tokens if t in hay)
+        if hits > 0:
+            exact = 2 if name.lower() in tokens else 0
+            scored.append((hits + exact, sym))
+    scored.sort(key=lambda x: (-x[0], str(x[1].get("file", "")), int(x[1].get("line", 0))))
+    return [item[1] for item in scored[:limit]]
+
+
+def _select_relevant_skeleton(
+    skeleton: str,
+    task_focus: Optional[str],
+    matched_symbols: List[Dict[str, Any]],
+    max_chars: int = 4000,
+) -> str:
+    if not skeleton:
+        return ""
+    if len(skeleton) <= max_chars or not task_focus:
+        return skeleton[:max_chars] + ("\n... [SKELETON TRUNCATED FOR TOKEN EFFICIENCY]" if len(skeleton) > max_chars else "")
+
+    tokens = _tokenize_focus(task_focus)
+    preferred_files = {str(s.get("file", "")).lower() for s in matched_symbols if s.get("file")}
+
+    # Split skeleton by `FILE:` blocks
+    blocks: List[str] = []
+    current: List[str] = []
+    for line in skeleton.splitlines():
+        if line.startswith("FILE: ") and current:
+            blocks.append("\n".join(current))
+            current = [line]
+        else:
+            current.append(line)
+    if current:
+        blocks.append("\n".join(current))
+
+    scored_blocks = []
+    for idx, blk in enumerate(blocks):
+        low = blk.lower()
+        first_line = low.splitlines()[0] if low else ""
+        score = sum(2 for t in tokens if t in low)
+        if any(pf and pf in first_line for pf in preferred_files):
+            score += 5
+        scored_blocks.append((score, idx, blk))
+
+    scored_blocks.sort(key=lambda x: (-x[0], x[1]))
+    chosen: List[str] = []
+    used = 0
+    for score, _idx, blk in scored_blocks:
+        if used + len(blk) + 2 > max_chars:
+            if not chosen:
+                chosen.append(blk[:max_chars])
+            break
+        chosen.append(blk)
+        used += len(blk) + 2
+
+    out = "\n".join(chosen)
+    if len(out) < len(skeleton):
+        out += "\n... [TASK-FOCUSED SKELETON SLICED FOR TOKEN EFFICIENCY]"
+    return out
+
+
 def build_unified_context_bundle(conn, project_code: str, locomo_home: str, task_focus: Optional[str] = None) -> Dict[str, Any]:
     """
     Menghasilkan Unified Context Bundle (~600 token) untuk konsumsi instan agen.
@@ -173,6 +260,9 @@ def build_unified_context_bundle(conn, project_code: str, locomo_home: str, task
         "active_tasks": [],
         "open_errors": [],
         "relevant_memories": [],
+        "recommended_skills": [],
+        "matched_symbols": [],
+        "graph_neighbors": [],
         "structural_skeleton": "",
         "recent_changelog": [],
         "token_estimate": 0
@@ -272,15 +362,52 @@ def build_unified_context_bundle(conn, project_code: str, locomo_home: str, task
             except Exception as _exc:
                 logger.debug("ignored %s", _exc)
 
-    # 3. Baca Structural Skeleton
+    # 2d. Proactive Smart Brain: auto-select top WikiSkills when task_focus is provided
+    if task_focus and conn:
+        try:
+            from domains.skills.brain import recommend_proactive_context
+            rec = recommend_proactive_context(
+                conn=conn,
+                project_code=project_code,
+                intent_text=task_focus,
+                locomo_home=locomo_home,
+                top_skills=3,
+                include_ontology=False,
+                include_excerpt=False,
+            )
+            bundle["recommended_skills"] = rec.get("recommended_skills") or []
+        except Exception as _exc:
+            logger.debug("proactive skills skipped in bundle: %s", _exc)
+
+    # 3. Baca symbols.json + Structural Skeleton (Task-Focused Slicing)
+    symbols_data: Dict[str, Any] = {}
+    sym_path = os.path.join(project_docs_dir, "symbols.json")
+    if os.path.exists(sym_path):
+        try:
+            with open(sym_path, "r", encoding="utf-8", errors="ignore") as f:
+                symbols_data = json.load(f) or {}
+            bundle["matched_symbols"] = _match_symbols_for_focus(symbols_data, task_focus, limit=12)
+        except Exception as _exc:
+            logger.debug("ignored %s", _exc)
+
+    # 3b. Best-effort Graph Neighbors (Apache AGE jika aktif, fallback edges di symbols.json)
+    if task_focus:
+        try:
+            from domains.graph.service import get_focus_neighbors
+            bundle["graph_neighbors"] = get_focus_neighbors(
+                conn, project_code, task_focus, symbols_data=symbols_data, limit=8
+            )
+        except Exception as _exc:
+            logger.debug("graph_neighbors skipped: %s", _exc)
+
     repo_map_path = os.path.join(project_docs_dir, "repo-map.txt")
     if os.path.exists(repo_map_path):
         try:
             with open(repo_map_path, "r", encoding="utf-8", errors="ignore") as f:
                 skeleton = f.read()
-                if len(skeleton) > 4000:
-                    skeleton = skeleton[:4000] + "\n... [SKELETON TRUNCATED FOR TOKEN EFFICIENCY]"
-                bundle["structural_skeleton"] = skeleton
+                bundle["structural_skeleton"] = _select_relevant_skeleton(
+                    skeleton, task_focus, bundle["matched_symbols"], max_chars=4000
+                )
         except Exception as _exc:
             logger.debug("ignored %s", _exc)
 

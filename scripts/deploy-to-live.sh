@@ -11,11 +11,13 @@
 set -euo pipefail
 
 MODE="dry-run"
+SKIP_BACKUP="${LOCOMO_SKIP_BACKUP:-0}"
 for arg in "$@"; do
   case "$arg" in
     --dry-run) MODE="dry-run" ;;
     --execute) MODE="execute" ;;
-    *) echo "[ERROR] Unknown argument: $arg (use --dry-run or --execute)"; exit 2 ;;
+    --skip-backup) SKIP_BACKUP="1" ;;
+    *) echo "[ERROR] Unknown argument: $arg (use --dry-run, --execute, or --skip-backup)"; exit 2 ;;
   esac
 done
 
@@ -45,6 +47,8 @@ MIGRATIONS=(
   "migrate_p0_file_locks_scope.sql"
   "migrate_v12_6_identity_policy_kernel.sql"
   "migrate_v12_6_multi_workspace_hierarchy.sql"
+  "migrate_v12_7_apache_age_graph.sql"
+  "migrate_v12_8_skills_smart_brain.sql"
 )
 
 echo "========================================================"
@@ -77,14 +81,18 @@ curl -sf "${DEV_GATEWAY}/health" >/dev/null || {
   exit 1
 }
 
-echo "[STEP 2] Cleaning previous backups in ${BACKUP_BASE} (retention=1) and creating compressed backup..."
-if [ -n "${BACKUP_BASE}" ] && [ "${BACKUP_BASE}" != "/" ] && [ -d "${BACKUP_BASE}" ]; then
-  find "${BACKUP_BASE}" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+if [ "${SKIP_BACKUP}" = "1" ]; then
+  echo "[STEP 2] Skipping DB backup (--skip-backup requested)."
+else
+  echo "[STEP 2] Cleaning previous backups in ${BACKUP_BASE} (retention=1) and creating compressed backup..."
+  if [ -n "${BACKUP_BASE}" ] && [ "${BACKUP_BASE}" != "/" ] && [ -d "${BACKUP_BASE}" ]; then
+    find "${BACKUP_BASE}" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+  fi
+  mkdir -p "${BACKUP_DIR}"
+  BACKUP_FILE="${BACKUP_DIR}/live_db_${TIMESTAMP}.sql.gz"
+  docker exec "${DB_CONTAINER}" pg_dump -U "${DB_USER}" "${DB_NAME}" | gzip > "${BACKUP_FILE}"
+  echo "[STEP 2] Saved ${BACKUP_FILE} ($(du -h "${BACKUP_FILE}" | cut -f1))"
 fi
-mkdir -p "${BACKUP_DIR}"
-BACKUP_FILE="${BACKUP_DIR}/live_db_${TIMESTAMP}.sql.gz"
-docker exec "${DB_CONTAINER}" pg_dump -U "${DB_USER}" "${DB_NAME}" | gzip > "${BACKUP_FILE}"
-echo "[STEP 2] Saved ${BACKUP_FILE} ($(du -h "${BACKUP_FILE}" | cut -f1))"
 
 echo "[STEP 3] Tagging current LIVE image as ${ROLLBACK_IMAGE}..."
 CURRENT_IMAGE="$(docker inspect "${LIVE_CONTAINER}" --format '{{.Config.Image}}' 2>/dev/null || true)"
@@ -148,8 +156,10 @@ if [ "${OK}" = "1" ]; then
     "INSERT INTO deployment_history (from_env, to_env, version_tag, triggered_by, trigger_method, status, changes_summary, backup_path) \
      VALUES ('dev', 'live', '${VERSION_TAG}', '${ACTOR}', 'cli', 'SUCCESS', 'Q2+Q8 tagged image promotion', '${BACKUP_DIR}');" 2>/dev/null || true
 else
-  echo "[ROLLBACK] Verification failed! Restoring DB and ${ROLLBACK_IMAGE}..."
-  gunzip -c "${BACKUP_DIR}/live_db_${TIMESTAMP}.sql.gz" | docker exec -i "${DB_CONTAINER}" psql -U "${DB_USER}" -d "${DB_NAME}" || true
+  echo "[ROLLBACK] Verification failed! Restoring DB (if backed up) and ${ROLLBACK_IMAGE}..."
+  if [ "${SKIP_BACKUP}" != "1" ] && [ -n "${BACKUP_FILE:-}" ] && [ -f "${BACKUP_FILE}" ]; then
+    gunzip -c "${BACKUP_FILE}" | docker exec -i "${DB_CONTAINER}" psql -U "${DB_USER}" -d "${DB_NAME}" || true
+  fi
   if docker image inspect "${ROLLBACK_IMAGE}" >/dev/null 2>&1; then
     export LOCOMO_GATEWAY_IMAGE="${ROLLBACK_IMAGE}"
     docker compose -f "${LIVE_COMPOSE_FILE}" --env-file "${LIVE_ENV_FILE}" up -d --no-deps --force-recreate gateway || true

@@ -870,6 +870,11 @@ def ensure_cmd(args):
     else:
         print(f"[✓] Pointer & AGENTS.md sudah mutakhir (v{gw_version}, no-op).")
 
+    # Proactive Host-Side Graphify Scan & Push -> Apache AGE (works for Windows/WSL external paths)
+    g_res = _proactive_graph_scan_push(target_path, project_code, force=False)
+    if g_res and g_res.get("status") == "ingested":
+        print(f"[✓] Graphify (Host->AGE): symbols={g_res.get('symbol_count', 0)}, edges={g_res.get('edge_count', 0)}")
+
 
 def main():
     parser = argparse.ArgumentParser(description="Locomo Agent OS v11 Unified CLI")
@@ -935,6 +940,74 @@ def main():
     p_scan.add_argument("path", default=".", nargs="?", help="Path direktori project")
     p_scan.add_argument("--code", help="Kode unik project (default: baca dari .locomo atau nama folder)", default=None)
 
+    # graph (Apache AGE Graph DB & Hybrid GraphRAG)
+    p_graph = subparsers.add_parser("graph", help="Kelola & query Apache AGE Graph DB (locomo_kg)")
+    graph_sub = p_graph.add_subparsers(dest="graph_action")
+    p_g_status = graph_sub.add_parser("status", help="Cek status Apache AGE & sinkronisasi graf")
+    p_g_status.add_argument("--code", default=None, help="Opsional: filter project_code")
+    p_g_sync = graph_sub.add_parser("sync", help="Sinkronkan hierarchy, symbols.json, ontology & memori ke locomo_kg")
+    p_g_sync.add_argument("--code", default=None, help="Kode unik project")
+    p_g_sync.add_argument("--force", action="store_true", help="Paksa re-sync walau hash tidak berubah")
+    p_g_query = graph_sub.add_parser("query", help="Query Hybrid GraphRAG (simbol + AGE edges + memori)")
+    p_g_query.add_argument("query", help="Kata kunci / fokus query")
+    p_g_query.add_argument("--code", default=None, help="Kode unik project")
+    p_g_query.add_argument("--scope", choices=["project", "workspace"], default="project")
+    p_g_query.add_argument("--top-k", type=int, default=5)
+    p_g_impact = graph_sub.add_parser("impact", help="Analisis blast-radius simbol sebelum refactor")
+    p_g_impact.add_argument("symbol", help="Nama simbol (class/function/method)")
+    p_g_impact.add_argument("--code", default=None, help="Kode unik project")
+    p_g_impact.add_argument("--hops", type=int, default=2)
+    p_g_scan = graph_sub.add_parser("scan-push", help="Scan workspace lokal (Windows/WSL) & push ke Apache AGE")
+    p_g_scan.add_argument("path", nargs="?", default=".", help="Path direktori project")
+    p_g_scan.add_argument("--code", default=None, help="Kode unik project")
+    p_g_scan.add_argument("--force", action="store_true")
+
+    # skills (WikiSkill CRUD & Proactive Smart Brain)
+    p_skills = subparsers.add_parser("skills", help="Kelola WikiSkills (CRUD, search, recommend, rate)")
+    skills_sub = p_skills.add_subparsers(dest="skills_action")
+    p_s_search = skills_sub.add_parser("search", help="Pencarian semantik WikiSkills")
+    p_s_search.add_argument("query", help="Kata kunci / intent")
+    p_s_search.add_argument("--code", default=None, help="Filter scope project_code")
+    p_s_search.add_argument("--limit", type=int, default=3)
+    p_s_rec = skills_sub.add_parser("recommend", help="Proactive Smart Brain (WikiSkills + Ontology + Gates)")
+    p_s_rec.add_argument("intent", help="Intent tugas saat ini")
+    p_s_rec.add_argument("--code", default=None, help="Kode unik project")
+    p_s_get = skills_sub.add_parser("get", help="Baca isi lengkap skill")
+    p_s_get.add_argument("slug", help="Slug skill")
+    p_s_get.add_argument("--code", default=None, help="Opsional: project_code untuk skill non-global")
+    p_s_create = skills_sub.add_parser("create", help="Buat WikiSkill / LLM prompt skill baru")
+    p_s_create.add_argument("slug", help="Slug skill (lowercase)")
+    p_s_create.add_argument("--title", required=True, help="Judul skill")
+    p_s_create.add_argument("--content", required=True, help="Konten Markdown / prompt_template")
+    p_s_create.add_argument("--description", default="")
+    p_s_create.add_argument("--category", default="general")
+    p_s_create.add_argument("--type", dest="skill_type", default="instructional")
+    p_s_create.add_argument("--code", default=None, help="Project code (jika diisi, default non-global)")
+    p_s_create.add_argument("--global", dest="is_global", action="store_true", default=None)
+    p_s_upd = skills_sub.add_parser("update", help="Update WikiSkill yang sudah ada")
+    p_s_upd.add_argument("slug", help="Slug skill")
+    p_s_upd.add_argument("--title", default=None)
+    p_s_upd.add_argument("--content", default=None)
+    p_s_upd.add_argument("--description", default=None)
+    p_s_upd.add_argument("--active", dest="is_active", choices=["true", "false"], default=None)
+    p_s_exec = skills_sub.add_parser("execute", help="Jalankan LLM skill (prompt_template/instructional)")
+    p_s_exec.add_argument("slug", help="Slug skill")
+    p_s_exec.add_argument("--code", default=None, help="Kode unik project")
+    p_s_exec.add_argument("--params", default="{}", help="JSON input_params")
+    p_s_del = skills_sub.add_parser("delete", help="Hapus skill dari WikiSkills")
+    p_s_del.add_argument("slug", help="Slug skill")
+    p_s_ingest = skills_sub.add_parser("ingest", help="Sinkronkan skills/library ke PostgreSQL")
+    p_s_ingest.add_argument("--force", action="store_true")
+    p_s_ingest.add_argument("--prune", action="store_true")
+
+    # capabilities (Single-Active-Agent Capability Audit)
+    p_cap = subparsers.add_parser("capabilities", help="Audit skill, plugin & MCP bawaan untuk agent aktif saat ini")
+    cap_sub = p_cap.add_subparsers(dest="cap_action")
+    p_c_audit = cap_sub.add_parser("audit", help="Scan & opsional sync kapabilitas agent yang sedang berjalan")
+    p_c_audit.add_argument("--agent", default=None, help="Override nama agent aktif (default: deteksi otomatis)")
+    p_c_audit.add_argument("--code", default=None, help="Scope project_code")
+    p_c_audit.add_argument("--sync", action="store_true", help="Kirim snapshot ke Gateway API")
+
     args = parser.parse_args()
     if args.command == "init":
         init_cmd(args)
@@ -956,8 +1029,224 @@ def main():
         log_cmd(args)
     elif args.command == "scan":
         scan_cmd(args)
+    elif args.command == "graph":
+        graph_cmd(args)
+    elif args.command == "skills":
+        skills_cmd(args)
+    elif args.command == "capabilities":
+        capabilities_cmd(args)
     else:
         parser.print_help()
+
+
+def skills_cmd(args):
+    action = getattr(args, "skills_action", None)
+    if not action:
+        print("Gunakan: locomo skills {search|recommend|get|create|update|execute|delete|ingest} ...")
+        sys.exit(2)
+    if action == "search":
+        qs = f"q={urllib.parse.quote(args.query)}&limit={args.limit}"
+        if args.code:
+            qs += f"&project_code={urllib.parse.quote(args.code)}"
+        req = urllib.request.Request(f"{GATEWAY_URL}/skills/search?{qs}", headers=_auth_headers())
+    elif action == "recommend":
+        code = args.code or get_current_project_code()
+        req = urllib.request.Request(
+            f"{GATEWAY_URL}/skills/recommend",
+            data=json.dumps({"project_code": code, "intent": args.intent, "agent_name": "locomo-cli"}).encode("utf-8"),
+            headers=_auth_headers({"Content-Type": "application/json"}),
+            method="POST",
+        )
+    elif action == "get":
+        qs = f"?project_code={urllib.parse.quote(args.code)}" if args.code else ""
+        req = urllib.request.Request(f"{GATEWAY_URL}/skills/{urllib.parse.quote(args.slug)}{qs}", headers=_auth_headers())
+    elif action == "create":
+        body = {
+            "slug": args.slug,
+            "title": args.title,
+            "content": args.content,
+            "description": args.description,
+            "category": args.category,
+            "skill_type": args.skill_type,
+            "project_code": args.code,
+            "agent_name": "locomo-cli",
+        }
+        if args.is_global is not None:
+            body["is_global"] = True
+        req = urllib.request.Request(
+            f"{GATEWAY_URL}/skills",
+            data=json.dumps(body).encode("utf-8"),
+            headers=_auth_headers({"Content-Type": "application/json"}),
+            method="POST",
+        )
+    elif action == "update":
+        body = {"agent_name": "locomo-cli"}
+        if args.title is not None:
+            body["title"] = args.title
+        if args.content is not None:
+            body["content"] = args.content
+        if args.description is not None:
+            body["description"] = args.description
+        if args.is_active is not None:
+            body["is_active"] = args.is_active == "true"
+        req = urllib.request.Request(
+            f"{GATEWAY_URL}/skills/{urllib.parse.quote(args.slug)}",
+            data=json.dumps(body).encode("utf-8"),
+            headers=_auth_headers({"Content-Type": "application/json"}),
+            method="PUT",
+        )
+    elif action == "execute":
+        code = args.code or get_current_project_code()
+        req = urllib.request.Request(
+            f"{GATEWAY_URL}/skills/{urllib.parse.quote(args.slug)}/execute",
+            data=json.dumps({
+                "project_code": code,
+                "input_params": json.loads(args.params or "{}"),
+                "agent_name": "locomo-cli",
+            }).encode("utf-8"),
+            headers=_auth_headers({"Content-Type": "application/json"}),
+            method="POST",
+        )
+    elif action == "delete":
+        req = urllib.request.Request(f"{GATEWAY_URL}/skills/{urllib.parse.quote(args.slug)}", headers=_auth_headers(), method="DELETE")
+    elif action == "ingest":
+        req = urllib.request.Request(
+            f"{GATEWAY_URL}/skills/ingest",
+            data=json.dumps({"force_reindex": bool(args.force), "prune_missing": bool(args.prune)}).encode("utf-8"),
+            headers=_auth_headers({"Content-Type": "application/json"}),
+            method="POST",
+        )
+    else:
+        sys.exit(2)
+
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            print(json.dumps(json.loads(resp.read().decode("utf-8")), indent=2, ensure_ascii=False))
+    except Exception as e:
+        print(f"[-] Skills command gagal: {e}")
+        sys.exit(1)
+
+
+def capabilities_cmd(args):
+    action = getattr(args, "cap_action", None)
+    if action != "audit":
+        print("Gunakan: locomo capabilities audit [--agent <nama>] [--code <proj>] [--sync]")
+        sys.exit(2)
+    try:
+        from agent_probe import probe_active_agent_capabilities
+    except ImportError:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from agent_probe import probe_active_agent_capabilities
+
+    res = probe_active_agent_capabilities(
+        explicit_agent=args.agent,
+        workspace_path=os.getcwd(),
+    )
+    if res.get("status") != "success":
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+        sys.exit(1)
+
+    if args.sync:
+        code = args.code or get_current_project_code()
+        body = {
+            "agent_name": res["agent_name"],
+            "project_code": code,
+            "detected_via": res["detected_via"],
+            "skills": res["skills"],
+            "plugins": res["plugins"],
+            "mcp_servers": res["mcp_servers"],
+            "snapshot_hash": res["snapshot_hash"],
+        }
+        req = urllib.request.Request(
+            f"{GATEWAY_URL}/agents/capabilities/sync",
+            data=json.dumps(body).encode("utf-8"),
+            headers=_auth_headers({"Content-Type": "application/json", "X-Agent-Name": res["agent_name"]}),
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                res["gateway_sync"] = json.loads(resp.read().decode("utf-8"))
+        except Exception as e:
+            print(f"[-] Gagal sync kapabilitas ke Gateway: {e}")
+            sys.exit(1)
+
+    print(json.dumps(res, indent=2, ensure_ascii=False))
+
+
+def _proactive_graph_scan_push(target_path: str, project_code: str, force: bool = False) -> Optional[Dict[str, Any]]:
+    """Scan local directory (Windows or WSL2) and push symbols + repo_map to Gateway -> Apache AGE."""
+    if not os.path.isdir(target_path) or not project_code:
+        return None
+    try:
+        try:
+            from graph_scanner import scan_project_for_graph
+        except ImportError:
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            from graph_scanner import scan_project_for_graph
+        scanned = scan_project_for_graph(target_path)
+        body = {
+            "repo_map": scanned.get("repo_map", ""),
+            "symbols": scanned.get("symbols", {}),
+            "force": bool(force),
+            "agent_name": "locomo-cli",
+        }
+        req = urllib.request.Request(
+            f"{GATEWAY_URL}/graph/{urllib.parse.quote(project_code)}/ingest-symbols",
+            data=json.dumps(body).encode("utf-8"),
+            headers=_auth_headers({"Content-Type": "application/json"}),
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        return None
+
+
+def graph_cmd(args):
+    action = getattr(args, "graph_action", None)
+    if not action:
+        print("Gunakan: locomo graph {status|sync|scan-push|query|impact} ...")
+        sys.exit(2)
+    code = getattr(args, "code", None) or (get_current_project_code() if action != "status" else None)
+    if action == "scan-push":
+        t_path = os.path.abspath(args.path or ".")
+        res = _proactive_graph_scan_push(t_path, code, force=bool(args.force))
+        if not res:
+            print(f"[-] Gagal scan-push graph untuk '{code}' di {t_path}")
+            sys.exit(1)
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+        return
+    if action == "status":
+        url = f"{GATEWAY_URL}/graph/status" + (f"?project_code={code}" if code else "")
+        req = urllib.request.Request(url, headers=_auth_headers())
+    elif action == "sync":
+        req = urllib.request.Request(
+            f"{GATEWAY_URL}/graph/{code}/sync",
+            data=json.dumps({"force": bool(args.force), "agent_name": "locomo-cli"}).encode("utf-8"),
+            headers=_auth_headers({"Content-Type": "application/json"}),
+            method="POST",
+        )
+    elif action == "query":
+        req = urllib.request.Request(
+            f"{GATEWAY_URL}/graph/{code}/query",
+            data=json.dumps({"query": args.query, "scope": args.scope, "top_k": args.top_k, "agent_name": "locomo-cli"}).encode("utf-8"),
+            headers=_auth_headers({"Content-Type": "application/json"}),
+            method="POST",
+        )
+    elif action == "impact":
+        req = urllib.request.Request(
+            f"{GATEWAY_URL}/graph/{code}/impact/{urllib.parse.quote(args.symbol)}?max_hops={args.hops}",
+            headers=_auth_headers(),
+        )
+    else:
+        sys.exit(2)
+
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            print(json.dumps(json.loads(resp.read().decode("utf-8")), indent=2, ensure_ascii=False))
+    except Exception as e:
+        print(f"[-] Graph command gagal: {e}")
+        sys.exit(1)
 
 
 def scan_cmd(args):
@@ -985,9 +1274,20 @@ def scan_cmd(args):
     print(f"[*] Memindai '{project_code}' di {target_path}...")
     repo_map = generate_repo_map(target_path)
     symbols_data = build_symbol_index(target_path)
+    commit_sha = None
+    try:
+        import subprocess
+        commit_sha = subprocess.check_output(
+            ["git", "-C", target_path, "rev-parse", "--short", "HEAD"],
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+        ).decode("utf-8").strip()
+    except Exception:
+        commit_sha = None
     payload = json.dumps({
         "repo_map": repo_map,
         "symbols": symbols_data,
+        "commit_sha": commit_sha,
         "agent_name": "locomo-cli-scan",
     }).encode("utf-8")
     req = urllib.request.Request(
@@ -1003,6 +1303,9 @@ def scan_cmd(args):
     except Exception as e:
         print(f"[-] Gagal push graph ke {GATEWAY_URL}: {e}")
         sys.exit(1)
+    age_res = _proactive_graph_scan_push(target_path, project_code, force=False)
+    if age_res and age_res.get("status") == "ingested":
+        print(f"[✓] Apache AGE synced: symbols={age_res.get('symbol_count')}, edges={age_res.get('edge_count')}")
 
 
 if __name__ == "__main__":
