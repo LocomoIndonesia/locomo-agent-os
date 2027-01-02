@@ -17,6 +17,7 @@ class GraphIngestSymbolsPayload(BaseModel):
     repo_map: str = Field(default="")
     symbols: Dict[str, Any] = Field(default_factory=dict)
     doc_sections: list[Dict[str, Any]] = Field(default_factory=list)
+    meta: Dict[str, Any] = Field(default_factory=dict)
     force: bool = False
     agent_name: Optional[str] = None
 

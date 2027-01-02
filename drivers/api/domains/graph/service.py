@@ -195,6 +195,9 @@ def sync_code_graph_to_age(
     # Prepare deduplicated File and Symbol batches
     files_map: Dict[str, Dict[str, Any]] = {}
     sym_rows: List[Dict[str, Any]] = []
+    sym_by_file_name: Dict[tuple[str, str], str] = {}
+    sym_by_name: Dict[str, List[str]] = {}
+    sym_by_short: Dict[str, List[str]] = {}
     for s in symbols:
         fpath = str(s.get("file") or "").strip()
         name = str(s.get("name") or "").strip()
@@ -208,8 +211,9 @@ def sync_code_graph_to_age(
             "project_code": safe_code,
             "workspace_code": ws_code,
         })
+        ckey = f"sym:{safe_code}:{fpath}:{kind}:{name}"
         sym_rows.append({
-            "ckey": f"sym:{safe_code}:{fpath}:{kind}:{name}",
+            "ckey": ckey,
             "fkey": f_key,
             "name": name,
             "kind": kind,
@@ -218,9 +222,27 @@ def sync_code_graph_to_age(
             "project_code": safe_code,
             "workspace_code": ws_code,
         })
+        sym_by_file_name[(fpath, name)] = ckey
+        sym_by_name.setdefault(name, []).append(ckey)
+        sym_by_short.setdefault(name.rsplit(".", 1)[-1], []).append(ckey)
+
+    def _resolve_target_sym(src_file: str, target_name: str) -> Optional[str]:
+        if (src_file, target_name) in sym_by_file_name:
+            return sym_by_file_name[(src_file, target_name)]
+        exact = sym_by_name.get(target_name)
+        if exact:
+            return exact[0]
+        short = sym_by_short.get(target_name)
+        if short and len(short) == 1:
+            return short[0]
+        return None
 
     import_rows: List[Dict[str, Any]] = []
     inherit_rows: List[Dict[str, Any]] = []
+    call_rows: List[Dict[str, Any]] = []
+    asset_rows: List[Dict[str, Any]] = []
+    seen_calls: set[tuple[str, str]] = set()
+    seen_assets: set[tuple[str, str]] = set()
     for e in edges:
         etype = str(e.get("type") or "").upper()
         src_file = str(e.get("source_file") or "").strip()
@@ -238,16 +260,49 @@ def sync_code_graph_to_age(
                     "project_code": safe_code,
                     "workspace_code": ws_code,
                 })
+        elif etype == "USES_ASSET":
+            asset = str(e.get("target_module") or "").strip()
+            if asset:
+                dst_fkey = f"asset:{safe_code}:{asset}"
+                key = (src_fkey, dst_fkey)
+                if key not in seen_assets:
+                    seen_assets.add(key)
+                    asset_rows.append({
+                        "src_fkey": src_fkey,
+                        "dst_fkey": dst_fkey,
+                        "asset": asset,
+                        "asset_kind": str(e.get("asset_kind") or "asset"),
+                        "line": int(e.get("line") or 0),
+                        "project_code": safe_code,
+                        "workspace_code": ws_code,
+                    })
         elif etype == "INHERITS":
             src_sym = str(e.get("source_symbol") or "").strip()
             dst_sym = str(e.get("target_symbol") or "").strip()
             if src_sym and dst_sym:
                 inherit_rows.append({
-                    "src_ckey": f"sym:{safe_code}:{src_file}:class:{src_sym}",
+                    "src_ckey": sym_by_file_name.get((src_file, src_sym), f"sym:{safe_code}:{src_file}:class:{src_sym}"),
                     "dst_name": dst_sym,
                     "project_code": safe_code,
                     "workspace_code": ws_code,
                 })
+        elif etype == "CALLS":
+            src_sym = str(e.get("source_symbol") or "").strip()
+            dst_sym = str(e.get("target_symbol") or "").strip()
+            if src_sym and dst_sym:
+                src_ckey = sym_by_file_name.get((src_file, src_sym))
+                dst_ckey = _resolve_target_sym(src_file, dst_sym)
+                if src_ckey and dst_ckey and src_ckey != dst_ckey:
+                    pair = (src_ckey, dst_ckey)
+                    if pair not in seen_calls:
+                        seen_calls.add(pair)
+                        call_rows.append({
+                            "src_ckey": src_ckey,
+                            "dst_ckey": dst_ckey,
+                            "line": int(e.get("line") or 0),
+                            "project_code": safe_code,
+                            "workspace_code": ws_code,
+                        })
 
     with age_session(conn, timeout_ms=10000):
         # 1. Project node
@@ -342,6 +397,44 @@ def sync_code_graph_to_age(
                 """,
                 {"batch": batch},
                 columns=(("src", "agtype"),),
+            )
+
+        # 5b. CALLS edges (pre-resolved canonical_key -> canonical_key within project)
+        for batch in _chunked(call_rows):
+            execute_cypher(
+                conn,
+                """
+                UNWIND $batch AS row
+                MATCH (src:Symbol {canonical_key: row.src_ckey})
+                MATCH (dst:Symbol {canonical_key: row.dst_ckey})
+                MERGE (src)-[r:CALLS]->(dst)
+                SET r.line = row.line,
+                    r.project_code = row.project_code
+                """,
+                {"batch": batch},
+                columns=(("r", "agtype"),),
+            )
+
+        # 5c. USES_ASSET edges (File -> Asset placeholder)
+        for batch in _chunked(asset_rows):
+            execute_cypher(
+                conn,
+                """
+                UNWIND $batch AS row
+                MATCH (src:File {canonical_key: row.src_fkey})
+                MERGE (dst:File {canonical_key: row.dst_fkey})
+                SET dst.path = coalesce(dst.path, row.asset),
+                    dst.is_external = true,
+                    dst.asset_kind = row.asset_kind,
+                    dst.sync_gen = $digest,
+                    dst.project_code = row.project_code,
+                    dst.workspace_code = row.workspace_code
+                MERGE (src)-[r:USES_ASSET]->(dst)
+                SET r.line = row.line,
+                    r.project_code = row.project_code
+                """,
+                {"digest": digest, "batch": batch},
+                columns=(("r", "agtype"),),
             )
 
         # 6. Prune stale Symbol/File vertices deleted since previous sync
@@ -763,9 +856,13 @@ def get_symbol_impact(
                     OPTIONAL MATCH (f:File)-[:DEFINES]->(s)
                     OPTIONAL MATCH (caller:File)-[:IMPORTS*1..{hops}]->(f)
                     OPTIONAL MATCH (sub:Symbol)-[:INHERITS*1..{hops}]->(s)
+                    OPTIONAL MATCH (caller_sym:Symbol)-[:CALLS]->(s)
+                    OPTIONAL MATCH (s)-[:CALLS]->(callee_sym:Symbol)
                     RETURN s.name AS symbol, s.kind AS kind, s.file AS file, s.line AS line,
                            collect(DISTINCT caller.path) AS dependent_files,
-                           collect(DISTINCT sub.name) AS subclasses
+                           collect(DISTINCT sub.name) AS subclasses,
+                           collect(DISTINCT caller_sym.name) AS callers,
+                           collect(DISTINCT callee_sym.name) AS callees
                     LIMIT 20
                     """,
                     {"project_code": safe_code, "name": q},
@@ -776,6 +873,8 @@ def get_symbol_impact(
                         ("line", "agtype"),
                         ("dependent_files", "agtype"),
                         ("subclasses", "agtype"),
+                        ("callers", "agtype"),
+                        ("callees", "agtype"),
                     ),
                 )
                 return {
@@ -814,6 +913,20 @@ def get_symbol_impact(
         for e in edges
         if e.get("type") == "INHERITS" and str(e.get("target_symbol", "")).lower() == q_low and e.get("source_symbol")
     })
+    callers = sorted({
+        e.get("source_symbol")
+        for e in edges
+        if e.get("type") == "CALLS"
+        and e.get("source_symbol")
+        and str(e.get("target_symbol", "")).lower() in (q_low, q_low.rsplit(".", 1)[-1])
+    })
+    callees = sorted({
+        e.get("target_symbol")
+        for e in edges
+        if e.get("type") == "CALLS"
+        and e.get("target_symbol")
+        and str(e.get("source_symbol", "")).lower() == q_low
+    })
     return {
         "status": "success",
         "engine": "symbols_json_fallback",
@@ -828,6 +941,8 @@ def get_symbol_impact(
                 "line": s.get("line"),
                 "dependent_files": dependent_files,
                 "subclasses": subclasses,
+                "callers": callers,
+                "callees": callees,
             }
             for s in syms[:20]
         ],
