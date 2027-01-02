@@ -49,6 +49,7 @@ MIGRATIONS=(
   "migrate_v12_6_multi_workspace_hierarchy.sql"
   "migrate_v12_7_apache_age_graph.sql"
   "migrate_v12_8_skills_smart_brain.sql"
+  "migrate_v12_9_cleanup_empty_legacy_tables.sql"
 )
 
 echo "========================================================"

@@ -1040,6 +1040,13 @@ def main():
     p_c_audit.add_argument("--code", default=None, help="Scope project_code")
     p_c_audit.add_argument("--sync", action="store_true", help="Kirim snapshot ke Gateway API")
 
+    # pack (Generic Dynamic Expansion Pack Registry)
+    p_pack = subparsers.add_parser("pack", help="Kelola expansion packs dinamis berbasis kapabilitas")
+    pack_sub = p_pack.add_subparsers(dest="pack_action")
+    pack_sub.add_parser("list", help="Daftar seluruh expansion pack yang ditemukan dari manifest.json")
+    p_pk_verify = pack_sub.add_parser("verify", help="Validasi manifest, healthcheck, dan lockfile pack")
+    p_pk_verify.add_argument("pack_id", help="ID pack yang tertera di manifest.json")
+
     args = parser.parse_args()
     if args.command == "init":
         init_cmd(args)
@@ -1067,8 +1074,42 @@ def main():
         skills_cmd(args)
     elif args.command == "capabilities":
         capabilities_cmd(args)
+    elif args.command == "pack":
+        pack_cmd(args)
     else:
         parser.print_help()
+
+
+def pack_cmd(args):
+    try:
+        from .pack_registry import discover_packs, run_healthcheck, verify_pack_lockfile
+    except ImportError:
+        from pack_registry import discover_packs, run_healthcheck, verify_pack_lockfile  # type: ignore[no-redef]
+
+    action = getattr(args, "pack_action", None)
+    if action == "list":
+        packs = discover_packs(include_disabled=True)
+        print(json.dumps({"count": len(packs), "packs": [p.to_summary() for p in packs]}, indent=2))
+        return
+    if action == "verify":
+        matches = [p for p in discover_packs(include_disabled=True) if p.pack_id == args.pack_id]
+        if not matches:
+            print(json.dumps({"ok": False, "error": f"Pack not found: {args.pack_id}"}, indent=2))
+            sys.exit(1)
+        pack = matches[0]
+        res = {
+            "pack_id": pack.pack_id,
+            "layer": pack.layer,
+            "healthcheck": run_healthcheck(pack),
+            "lockfile": verify_pack_lockfile(pack),
+        }
+        res["ok"] = bool(res["healthcheck"].get("ok") and res["lockfile"].get("ok"))
+        print(json.dumps(res, indent=2))
+        if not res["ok"]:
+            sys.exit(1)
+        return
+    print("Gunakan: locomo pack {list|verify} ...")
+    sys.exit(2)
 
 
 def skills_cmd(args):

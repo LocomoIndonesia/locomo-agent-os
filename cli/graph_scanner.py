@@ -89,6 +89,38 @@ def _scan_python(content: str, rel_path: str, max_edges_left: int) -> Tuple[List
     return syms, edges, map_lines
 
 
+def _try_dynamic_ast_pack(
+    project_dir: str,
+    max_symbols: int,
+    max_edges: int,
+    max_map_lines: int,
+) -> Dict[str, Any] | None:
+    """Resolve an optional AST parser pack dynamically by capability (zero hardcoding)."""
+    try:
+        try:
+            from .pack_registry import load_entrypoint, resolve_capability
+        except ImportError:
+            from pack_registry import load_entrypoint, resolve_capability  # type: ignore[no-redef]
+        pack = resolve_capability("graph.ast_parse", verify_health=True)
+        if pack is None:
+            return None
+        fn = load_entrypoint(pack)
+        if fn is None:
+            return None
+        res = fn(
+            project_dir=project_dir,
+            max_symbols=max_symbols,
+            max_edges=max_edges,
+            max_map_lines=max_map_lines,
+            pack_dir=pack.pack_dir,
+        )
+        if isinstance(res, dict) and "repo_map" in res and "symbols" in res:
+            return res
+    except Exception:
+        return None
+    return None
+
+
 def scan_project_for_graph(
     project_dir: str,
     max_symbols: int = 2500,
@@ -96,6 +128,9 @@ def scan_project_for_graph(
     max_map_lines: int = 800,
 ) -> Dict[str, Any]:
     """Scan local project directory (Windows or WSL2) and return repo_map + symbols dict."""
+    delegated = _try_dynamic_ast_pack(project_dir, max_symbols, max_edges, max_map_lines)
+    if delegated is not None:
+        return delegated
     root = os.path.abspath(project_dir)
     symbols: List[Dict[str, Any]] = []
     edges: List[Dict[str, Any]] = []
