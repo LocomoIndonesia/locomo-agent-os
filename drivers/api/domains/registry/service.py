@@ -14,7 +14,7 @@ import httpx
 from core.audit_chain import record_audit_event
 from core.config import settings
 from core.database import get_db_connection
-from core.policy import (
+from kernel.policy import (
     PolicyViolation,
     assert_resolved_host_safe,
     check_tool_permission,

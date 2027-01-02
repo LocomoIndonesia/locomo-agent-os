@@ -75,6 +75,7 @@ def api_graph_ingest_symbols(project_code: str, data: GraphIngestSymbolsPayload,
             locomo_home=settings.LOCOMO_HOME,
             repo_map=data.repo_map,
             symbols=data.symbols,
+            doc_sections=data.doc_sections,
             force=data.force,
         )
 

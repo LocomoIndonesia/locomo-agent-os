@@ -557,3 +557,32 @@ def install_mcp(app, api):
     app.router.lifespan_context = lifespan
     # An ASGI Route preserves /mcp exactly, without a trailing-slash redirect.
     app.router.routes.append(Route("/mcp", endpoint=Transport(), methods=["GET", "POST", "DELETE"]))
+
+
+def record_tool_usage(data, agent_name: str) -> dict:
+    """Persist tool usage telemetry into tool_usage_log via pooled db_connection."""
+    from core.database import db_connection
+    from core.dlp import scrub_dlp_text
+
+    safe_cmd = scrub_dlp_text(data.command_used) if data.command_used else data.command_used
+    safe_args = scrub_dlp_text(data.args_summary) if data.args_summary else data.args_summary
+    raw_env = str(data.env_target or "dev").strip().lower()
+    env_target = "dev" if raw_env.startswith("dev") else ("live" if raw_env in ("prod", "production", "live") else raw_env[:10])
+    with db_connection(register=False) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO tool_usage_log
+                    (project_code, tool_name, agent_id, session_id, command_used, args_summary, exit_code, duration_ms, success, env_target, used_at)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP)
+                RETURNING id, used_at;
+                """,
+                (
+                    data.project_code, data.tool_name, agent_name, data.session_id,
+                    safe_cmd, safe_args, data.exit_code, data.duration_ms,
+                    data.success, env_target,
+                ),
+            )
+            row = cur.fetchone()
+        conn.commit()
+    return {"status": "success", "log_id": str(row[0]), "used_at": str(row[1])}

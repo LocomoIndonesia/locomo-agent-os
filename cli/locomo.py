@@ -18,6 +18,7 @@ import os
 import re
 import sys
 import json
+from typing import Any, Dict, Optional
 import argparse
 import subprocess
 import urllib.request
@@ -74,11 +75,29 @@ def _read_key_from_env_file(env_file: str) -> str:
     return ""
 
 
+def _is_dev_gateway(url: str) -> bool:
+    env_name = os.getenv("LOCOMO_ENV", "").strip().lower()
+    if env_name in ("dev", "development"):
+        return True
+    return ":8100" in (url or "")
+
+
 def _resolve_bearer_token() -> str:
-    for var in ("LOCOMO_PRINCIPAL_TOKEN", "COGNITIVE_API_KEY", "LOCOMO_API_KEY"):
+    is_dev = _is_dev_gateway(GATEWAY_URL)
+    env_vars = (
+        ("LOCOMO_DEV_API_KEY", "LOCOMO_PRINCIPAL_TOKEN", "COGNITIVE_API_KEY", "LOCOMO_API_KEY")
+        if is_dev
+        else ("LOCOMO_PRINCIPAL_TOKEN", "COGNITIVE_API_KEY", "LOCOMO_API_KEY")
+    )
+    for var in env_vars:
         val = os.getenv(var, "").strip()
         if val:
             return val
+
+    if is_dev:
+        dev_env = os.path.expanduser(os.getenv("LOCOMO_DEV_ENV_FILE", "~/.locomo.agent-dev/drivers/.env"))
+        return _read_key_from_env_file(dev_env)
+
     candidates = [os.path.expanduser(os.getenv("LOCOMO_ENV_FILE", "~/.locomo.agent/drivers/.env"))]
     # On Windows Mirror Bridge, read SSoT drivers/.env over WSL2 UNC path (zero duplicate secrets on Windows)
     if os.name == "nt":
@@ -206,6 +225,17 @@ Setiap selesai task atau menemukan error krusial, laporkan ke Gateway dengan hea
 
 ## 4. Security Guardrail (`AD-017`)
 Dilarang menulis API key, password, SSH key, atau `.env` produksi plaintext ke chat, `changelog.md`, atau `cognitive_memories`.
+
+## 5. Standard Workspace Folder Contract (Dot-Prefixed `.`)
+Seluruh artifak kerja milik `locomo.agent` di dalam workspace proyek **WAJIB** menggunakan awalan titik (`.`):
+- `.locomo` *(file JSON)*: Pointer SSoT identitas proyek & hierarki.
+- `.agents/`: Kontrak deklaratif (`locomo/packs/` Ontology/Workflow/VerifierGate), skill lokal (`skills/`), dan aturan (`rules/`).
+- `.docs/`: Riset, arsitektur, spesifikasi, ADR, dan fallback `.docs/.locomo/` (diindeks per-heading ke Knowledge & `:DocSection`).
+- `.db-migrations/`: Draft/staging skrip SQL buatan agent (migrasi final tetap memakai folder resmi framework proyek jika ada).
+- `.reports/`: Laporan audit, code review, security scan, dan test evidence.
+- `.scratch/`: Skrip sekali pakai & eksperimen sementara *(wajib `.gitignore`)*.
+- `.locomo-cache/`: Cache lokal host-side *(wajib `.gitignore`)*.
+Dilarang membuat folder bebas non-standar di root proyek (`tmp_scripts/`, `notes/`, `ai_docs/`, dll.).
 {BOOTSTRAP_END}
 """
 
@@ -871,9 +901,11 @@ def ensure_cmd(args):
         print(f"[✓] Pointer & AGENTS.md sudah mutakhir (v{gw_version}, no-op).")
 
     # Proactive Host-Side Graphify Scan & Push -> Apache AGE (works for Windows/WSL external paths)
+    _ensure_workspace_gitignore(target_path)
     g_res = _proactive_graph_scan_push(target_path, project_code, force=False)
     if g_res and g_res.get("status") == "ingested":
-        print(f"[✓] Graphify (Host->AGE): symbols={g_res.get('symbol_count', 0)}, edges={g_res.get('edge_count', 0)}")
+        d_sync = g_res.get("docs_sync") or {}
+        print(f"[✓] Graphify (Host->AGE): symbols={g_res.get('symbol_count', 0)}, edges={g_res.get('edge_count', 0)}, docs_indexed={d_sync.get('indexed', 0)}")
 
 
 def main():
@@ -1173,20 +1205,44 @@ def capabilities_cmd(args):
     print(json.dumps(res, indent=2, ensure_ascii=False))
 
 
+def _ensure_workspace_gitignore(target_path: str) -> None:
+    """Ensure transient Locomo workspace folders (.scratch/, .locomo-cache/) are ignored in git."""
+    if not os.path.isdir(os.path.join(target_path, ".git")):
+        return
+    gi_path = os.path.join(target_path, ".gitignore")
+    try:
+        existing = ""
+        if os.path.exists(gi_path):
+            with open(gi_path, "r", encoding="utf-8", errors="ignore") as f:
+                existing = f.read()
+        lines = {ln.strip() for ln in existing.splitlines()}
+        missing = [pat for pat in (".scratch/", ".locomo-cache/") if pat not in lines and pat.rstrip("/") not in lines]
+        if not missing:
+            return
+        sep = "" if (not existing or existing.endswith("\n")) else "\n"
+        block = f"{sep}\n# Locomo Agent OS Workspace Contract\n" + "\n".join(missing) + "\n"
+        with open(gi_path, "a", encoding="utf-8") as f:
+            f.write(block)
+    except Exception:
+        pass
+
+
 def _proactive_graph_scan_push(target_path: str, project_code: str, force: bool = False) -> Optional[Dict[str, Any]]:
     """Scan local directory (Windows or WSL2) and push symbols + repo_map to Gateway -> Apache AGE."""
     if not os.path.isdir(target_path) or not project_code:
         return None
     try:
         try:
-            from graph_scanner import scan_project_for_graph
+            from graph_scanner import scan_docs_for_knowledge, scan_project_for_graph
         except ImportError:
             sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-            from graph_scanner import scan_project_for_graph
+            from graph_scanner import scan_docs_for_knowledge, scan_project_for_graph
         scanned = scan_project_for_graph(target_path)
+        doc_sections = scan_docs_for_knowledge(target_path)
         body = {
             "repo_map": scanned.get("repo_map", ""),
             "symbols": scanned.get("symbols", {}),
+            "doc_sections": doc_sections,
             "force": bool(force),
             "agent_name": "locomo-cli",
         }

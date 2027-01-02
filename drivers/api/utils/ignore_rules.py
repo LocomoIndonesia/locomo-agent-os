@@ -19,8 +19,9 @@ EXCLUDE_DIRS = {
     'storage', 'bootstrap/cache', '.next', '.nuxt', '.turbo', '.parcel-cache', '.cache',
     # Python Virtualenvs & Caches
     '__pycache__', '.pytest_cache', '.mypy_cache', '.ruff_cache', 'venv', '.venv', 'env', '.env_virt',
-    # Version Control & Agent Internal State
-    '.git', '.svn', '.hg', '.idea', '.vscode', '.antigravity', '.locomo.agent', '.agents',
+    # Version Control & Agent Internal State (Workspace Folder Contract)
+    '.git', '.svn', '.hg', '.idea', '.vscode', '.antigravity', '.locomo.agent',
+    '.agents', '.docs', '.db-migrations', '.reports', '.scratch', '.locomo-cache',
     # Logs & Temp
     'logs', 'temp', 'tmp', 'coverage', '.nyc_output'
 }

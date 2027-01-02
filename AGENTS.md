@@ -31,3 +31,14 @@ Setiap selesai task atau menemukan error krusial, laporkan ke Gateway dengan hea
 ## 4. Security Guardrail (`AD-017`)
 Dilarang menulis API key, password, SSH key, atau `.env` produksi plaintext ke chat, `changelog.md`, atau `cognitive_memories`.
 <!-- locomo-agent-os:bootstrap:end -->
+
+## 5. Standard Workspace Folder Contract (Dot-Prefixed `.`)
+Seluruh artifak kerja milik `locomo.agent` di dalam workspace proyek **WAJIB** menggunakan awalan titik (`.`) agar terpisah tegas dari source code proyek:
+- `.locomo` *(file JSON)*: Pointer SSoT identitas proyek & hierarki.
+- `.agents/`: Kontrak deklaratif (`locomo/packs/` untuk Ontology/Workflow/VerifierGate), skill lokal (`skills/`), dan aturan (`rules/`).
+- `.docs/`: Riset, arsitektur, spesifikasi (`specs/`), ADR (`adr/`), dan fallback `.docs/.locomo/`.
+- `.db-migrations/`: Draft/staging skrip SQL buatan agent (migrasi final tetap mengikuti folder resmi framework proyek jika ada).
+- `.reports/`: Laporan audit, code review, security scan, dan test evidence.
+- `.scratch/`: Skrip sekali pakai & eksperimen sementara *(wajib `.gitignore`)*.
+- `.locomo-cache/`: Cache lokal scanner/probe host *(wajib `.gitignore`)*.
+Dilarang membuat folder bebas non-standar di root proyek (`tmp_scripts/`, `notes/`, `ai_docs/`, dll.).
