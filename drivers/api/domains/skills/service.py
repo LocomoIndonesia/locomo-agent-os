@@ -603,3 +603,349 @@ def delete_skill(conn, slug: str, locomo_home: str, remove_disk_file: bool = Fal
         "slug": safe_slug,
         "removed_disk": removed_disk,
     }
+
+
+def prune_missing_skills(conn, library_path: str) -> int:
+    if not library_path or not os.path.isdir(library_path):
+        return 0
+    disk_slugs = {
+        d.lower()
+        for d in os.listdir(library_path)
+        if os.path.isfile(os.path.join(library_path, d, "SKILL.md"))
+    }
+    pruned = 0
+    with conn.cursor() as cur:
+        cur.execute("SELECT slug FROM wiki_skills WHERE origin_path IS NOT NULL AND origin_path <> '';")
+        to_prune = [r[0] for r in cur.fetchall() if r[0].lower() not in disk_slugs]
+        if to_prune:
+            cur.execute("DELETE FROM wiki_skills WHERE slug = ANY(%s);", (to_prune,))
+            pruned = cur.rowcount or 0
+    conn.commit()
+    return pruned
+
+
+def get_skill_project_scope(conn, safe_slug: str) -> Optional[str]:
+    with conn.cursor() as cur:
+        cur.execute("SELECT project_code FROM wiki_skills WHERE slug = %s;", (safe_slug,))
+        found = cur.fetchone()
+    return found[0] if found else None
+
+
+def search_skills(
+    conn,
+    q: str,
+    limit: int = 3,
+    category: Optional[str] = None,
+    project_code: Optional[str] = None,
+    skill_type: Optional[str] = None,
+    threshold: float = 0.38,
+) -> Dict[str, Any]:
+    emb = fetch_embedding_from_ollama(q)
+    if not emb:
+        raise HTTPException(
+            status_code=503,
+            detail="Gagal menghasilkan embedding dari Ollama lokal. Pastikan container ollama-local aktif.",
+        )
+
+    filters = ["wse.embedding_v2 IS NOT NULL", "COALESCE(ws.is_active, TRUE) = TRUE"]
+    params: list = [emb]
+    if category:
+        filters.append("ws.category = %s")
+        params.append(category)
+    if skill_type:
+        filters.append("ws.skill_type = %s")
+        params.append(skill_type)
+    if project_code:
+        filters.append("(ws.is_global = TRUE OR ws.project_code = %s)")
+        params.append(project_code)
+    params.extend([emb, limit])
+    where_sql = " AND ".join(filters)
+
+    with conn.cursor() as cur:
+        cur.execute(
+            f"""
+            SELECT
+                ws.slug, ws.title, ws.description, ws.category,
+                ws.source_agent, ws.version, ws.success_count, ws.failure_count,
+                ws.skill_type, ws.project_code, ws.is_global,
+                1 - (wse.embedding_v2 <=> %s::vector) AS similarity
+            FROM wiki_skills ws
+            JOIN wiki_skill_embeddings wse ON ws.id = wse.skill_id
+            WHERE {where_sql}
+            ORDER BY wse.embedding_v2 <=> %s::vector
+            LIMIT %s;
+            """,
+            tuple(params),
+        )
+        rows = cur.fetchall()
+
+    results = []
+    for r in rows:
+        sim = float(r[11])
+        if sim >= threshold:
+            s_cnt = int(r[6] or 0)
+            f_cnt = int(r[7] or 0)
+            is_global = bool(r[10])
+            owner_proj = r[9]
+            reliability = (s_cnt + 1.0) / (s_cnt + f_cnt + 2.0)
+            project_boost = 0.08 if (project_code and not is_global and owner_proj == project_code) else 0.0
+            rank_score = min(1.0, sim * 0.85 + reliability * 0.15 + project_boost)
+            results.append({
+                "slug": r[0],
+                "title": r[1],
+                "description": r[2],
+                "category": r[3],
+                "source_agent": r[4],
+                "version": r[5],
+                "success_count": s_cnt,
+                "failure_count": f_cnt,
+                "skill_type": r[8] or "instructional",
+                "project_code": owner_proj,
+                "is_global": is_global,
+                "scope": "global" if is_global else "project",
+                "similarity": round(sim, 4),
+                "reliability": round(reliability, 4),
+                "rank_score": round(rank_score, 4),
+            })
+
+    results.sort(key=lambda item: item["rank_score"], reverse=True)
+    return {"query": q, "total_matches": len(results), "skills": results}
+
+
+def list_skill_catalog(
+    conn,
+    category: Optional[str] = None,
+    project_code: Optional[str] = None,
+    include_inactive: bool = False,
+) -> Dict[str, Any]:
+    filters = []
+    params: list = []
+    if not include_inactive:
+        filters.append("COALESCE(ws.is_active, TRUE) = TRUE")
+    if category:
+        filters.append("ws.category = %s")
+        params.append(category)
+    if project_code:
+        filters.append("(ws.is_global = TRUE OR ws.project_code = %s)")
+        params.append(project_code)
+    where_sql = ("WHERE " + " AND ".join(filters)) if filters else ""
+
+    with conn.cursor() as cur:
+        cur.execute(
+            f"""
+            SELECT ws.slug, ws.title, ws.category, ws.source_agent, ws.version,
+                   ws.success_count, ws.failure_count,
+                   CASE WHEN wse.embedding_v2 IS NOT NULL THEN TRUE ELSE FALSE END AS is_embedded,
+                   ws.skill_type, ws.project_code, ws.is_global, COALESCE(ws.is_active, TRUE)
+            FROM wiki_skills ws
+            LEFT JOIN wiki_skill_embeddings wse ON ws.id = wse.skill_id
+            {where_sql}
+            ORDER BY ws.category ASC, ws.slug ASC;
+            """,
+            tuple(params),
+        )
+        rows = cur.fetchall()
+
+    skills = [
+        {
+            "slug": r[0],
+            "title": r[1],
+            "category": r[2],
+            "source_agent": r[3],
+            "version": r[4],
+            "success_count": r[5],
+            "failure_count": r[6],
+            "is_embedded": r[7],
+            "skill_type": r[8] or "instructional",
+            "project_code": r[9],
+            "is_global": bool(r[10]),
+            "is_active": bool(r[11]),
+        }
+        for r in rows
+    ]
+    return {"total_skills": len(skills), "skills": skills}
+
+
+def get_skill_details(conn, slug: str, project_code: Optional[str] = None) -> Dict[str, Any]:
+    safe_slug = validate_skill_slug(slug)
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT id, slug, title, description, category, source_agent, version,
+                   tags, content, success_count, failure_count, updated_at,
+                   skill_type, runtime, input_schema, output_schema, is_global, project_code,
+                   COALESCE(is_active, TRUE)
+            FROM wiki_skills
+            WHERE slug = %s;
+            """,
+            (safe_slug,),
+        )
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail=f"Skill '{safe_slug}' tidak ditemukan di WikiSkill.")
+        if not bool(row[16]) and row[17] and row[17] != project_code:
+            raise HTTPException(status_code=403, detail=f"Skill '{safe_slug}' terikat ke project '{row[17]}'.")
+
+        cur.execute(
+            """
+            SELECT dep.slug, dep.title
+            FROM wiki_skill_dependencies wsd
+            JOIN wiki_skills dep ON dep.id = wsd.depends_on_id
+            WHERE wsd.skill_id = %s;
+            """,
+            (row[0],),
+        )
+        deps = [{"slug": d[0], "title": d[1]} for d in cur.fetchall()]
+
+    return {
+        "id": str(row[0]),
+        "slug": row[1],
+        "title": row[2],
+        "description": row[3],
+        "category": row[4],
+        "source_agent": row[5],
+        "version": row[6],
+        "tags": row[7] or [],
+        "content": row[8],
+        "success_count": row[9],
+        "failure_count": row[10],
+        "updated_at": str(row[11]),
+        "skill_type": row[12] or "instructional",
+        "runtime": row[13] or "any",
+        "input_schema": row[14] or {},
+        "output_schema": row[15] or {},
+        "is_global": bool(row[16]),
+        "project_code": row[17],
+        "is_active": bool(row[18]),
+        "dependencies": deps,
+    }
+
+
+def rate_skill_execution(conn, slug: str, payload: Any, actor: str) -> Dict[str, Any]:
+    safe_slug = validate_skill_slug(slug)
+    with conn.cursor() as cur:
+        cur.execute("SELECT id, is_global, project_code FROM wiki_skills WHERE slug = %s;", (safe_slug,))
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail=f"Skill '{safe_slug}' tidak ditemukan.")
+        skill_id, is_global, owner_proj = row
+        if not bool(is_global) and owner_proj and owner_proj != payload.project_code:
+            raise HTTPException(status_code=403, detail=f"Skill '{safe_slug}' terikat ke project '{owner_proj}'.")
+
+        cur.execute(
+            """
+            INSERT INTO wiki_skill_executions (
+                skill_id, skill_slug, project_code, executed_by,
+                output_summary, success, error_message, duration_ms
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s);
+            """,
+            (
+                skill_id, safe_slug, payload.project_code, actor,
+                payload.output_summary, payload.success, payload.error_message, payload.duration_ms,
+            ),
+        )
+        if payload.success:
+            cur.execute("UPDATE wiki_skills SET success_count = success_count + 1 WHERE id = %s;", (skill_id,))
+        else:
+            cur.execute("UPDATE wiki_skills SET failure_count = failure_count + 1 WHERE id = %s;", (skill_id,))
+    conn.commit()
+    return {"status": "success", "slug": safe_slug, "recorded": True}
+
+
+def execute_llm_skill(
+    conn,
+    slug: str,
+    payload: Any,
+    actor: str,
+    locomo_home: str,
+    recommend_fn,
+) -> Dict[str, Any]:
+    safe_slug = validate_skill_slug(slug)
+    t0 = time.perf_counter()
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT id, title, skill_type, content, is_global, project_code, COALESCE(is_active, TRUE), input_schema FROM wiki_skills WHERE slug = %s;",
+            (safe_slug,),
+        )
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail=f"Skill '{safe_slug}' tidak ditemukan.")
+        skill_id, title, skill_type, content, is_global, owner_proj, is_active, input_schema = row
+        if not bool(is_active):
+            raise HTTPException(status_code=409, detail=f"Skill '{safe_slug}' sedang dinonaktifkan (is_active=false).")
+        if not is_global and owner_proj and owner_proj != payload.project_code:
+            raise HTTPException(status_code=403, detail=f"Skill '{safe_slug}' terikat ke project '{owner_proj}'.")
+        if skill_type not in ("prompt_template", "instructional"):
+            raise HTTPException(
+                status_code=422,
+                detail=f"Skill bertipe '{skill_type}' tidak dieksekusi langsung sebagai LLM prompt skill.",
+            )
+        required_keys = (input_schema or {}).get("required") or []
+        missing_keys = [k for k in required_keys if k not in (payload.input_params or {})]
+        if missing_keys:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Parameter wajib input_params belum lengkap: {', '.join(missing_keys)}",
+            )
+
+    rendered = content or ""
+    for k, v in (payload.input_params or {}).items():
+        rendered = rendered.replace("{{" + str(k) + "}}", str(v))
+
+    rec = recommend_fn(
+        conn=conn,
+        project_code=payload.project_code,
+        intent_text=f"{title} {rendered[:250]}",
+        locomo_home=locomo_home,
+        top_skills=2,
+        include_excerpt=False,
+    )
+
+    from domains.models_engine.service import execute_prompt
+
+    sys_prompt = rec.get("proactive_prompt_block") or f"Active project: {payload.project_code}"
+    llm_res = execute_prompt(
+        prompt=rendered,
+        system_prompt=sys_prompt,
+        model=payload.model,
+        provider=payload.provider,
+        temperature=payload.temperature,
+        max_tokens=payload.max_tokens,
+        project_code=payload.project_code,
+        agent_harness=actor,
+    )
+    duration_ms = int((time.perf_counter() - t0) * 1000)
+    ok = llm_res.get("status") == "success"
+    err_msg = None if ok else str(llm_res.get("error_detail") or llm_res.get("message") or "execution_failed")
+    out_summary = str(llm_res.get("response") or "")[:300] if ok else None
+
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO wiki_skill_executions (
+                skill_id, skill_slug, project_code, executed_by,
+                input_params, output_summary, success, error_message, duration_ms
+            ) VALUES (%s, %s, %s, %s, %s::jsonb, %s, %s, %s, %s);
+            """,
+            (
+                skill_id, safe_slug, payload.project_code, actor,
+                json.dumps(payload.input_params or {}),
+                out_summary, ok, err_msg, duration_ms,
+            ),
+        )
+        if ok:
+            cur.execute("UPDATE wiki_skills SET success_count = success_count + 1 WHERE id = %s;", (skill_id,))
+        else:
+            cur.execute("UPDATE wiki_skills SET failure_count = failure_count + 1 WHERE id = %s;", (skill_id,))
+    conn.commit()
+
+    return {
+        "status": llm_res.get("status"),
+        "slug": safe_slug,
+        "project_code": payload.project_code,
+        "provider": llm_res.get("provider"),
+        "model": llm_res.get("model"),
+        "response": llm_res.get("response"),
+        "duration_ms": duration_ms,
+        "ontology_entities": rec.get("ontology_entities") or [],
+    }
