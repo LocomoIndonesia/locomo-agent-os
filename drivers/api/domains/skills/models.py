@@ -72,7 +72,7 @@ class ProactiveRecommendPayload(BaseModel):
     project_code: str = Field(..., min_length=1, max_length=50)
     intent: str = Field(..., min_length=1, max_length=1000)
     top_skills: int = Field(default=3, ge=1, le=10)
-    threshold: float = Field(default=0.45, ge=0.0, le=1.0)
+    threshold: float = Field(default=0.38, ge=0.0, le=1.0)
     include_ontology: bool = True
     include_excerpt: bool = True
     tech_stack: Optional[Dict[str, Any]] = None

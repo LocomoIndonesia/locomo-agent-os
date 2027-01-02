@@ -248,7 +248,7 @@ def install_mcp(app, api):
                 "category": args.get("category"),
                 "project_code": args.get("project_code"),
                 "skill_type": args.get("skill_type"),
-                "threshold": args.get("threshold", 0.45),
+                "threshold": args.get("threshold", 0.38),
             }
         elif name == "get_skill_details":
             fn, positional, kwargs = api["api_get_skill_details"], [args["slug"]], {
