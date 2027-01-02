@@ -81,27 +81,68 @@ def gather_project_context(
         except Exception as e:
             print(f"[Context Engine] Failed to generate repo map: {e}")
 
-    # 3. Tier 2: Semantic Search di pgvector (jika ada embedding dan query spesifik)
-    if embedding_vector and conn:
+    # 3. Tier 2: Semantic Search di pgvector (AD-015: embedding_v2 1024-dim + FTS fallback)
+    if conn:
         try:
             cur = conn.cursor()
-            cur.execute("""
-                SELECT content, metadata, 1 - (embedding <=> %(emb)s::vector) AS similarity
-                FROM cognitive_memories
-                WHERE project_code = %(code)s
-                ORDER BY embedding <=> %(emb)s::vector
-                LIMIT %(k)s
-            """, {"emb": embedding_vector, "code": project_code, "k": top_k})
-            
-            for row in cur.fetchall():
-                context_data["retrieved_memories"].append({
-                    "content": row[0],
-                    "metadata": row[1],
-                    "score": round(row[2], 4) if row[2] else 0.0
-                })
+            if embedding_vector:
+                vec_str = "[" + ",".join(f"{float(v):.8f}" for v in embedding_vector) + "]"
+                cur.execute("""
+                    SELECT content, metadata, 1 - (embedding_v2 <=> %(emb)s::vector) AS similarity
+                    FROM cognitive_memories
+                    WHERE project_code = %(code)s AND embedding_v2 IS NOT NULL
+                    ORDER BY embedding_v2 <=> %(emb)s::vector
+                    LIMIT %(k)s
+                """, {"emb": vec_str, "code": project_code, "k": top_k})
+                for row in cur.fetchall():
+                    context_data["retrieved_memories"].append({
+                        "content": row[0],
+                        "metadata": row[1],
+                        "score": round(row[2], 4) if row[2] else 0.0
+                    })
+            if not context_data["retrieved_memories"] and query_text:
+                cur.execute("""
+                    SELECT content, metadata,
+                           ts_rank(to_tsvector('simple', coalesce(content, '')), plainto_tsquery('simple', %(q)s)) AS rank
+                    FROM cognitive_memories
+                    WHERE project_code = %(code)s
+                    ORDER BY rank DESC, created_at DESC
+                    LIMIT %(k)s
+                """, {"q": query_text, "code": project_code, "k": top_k})
+                for row in cur.fetchall():
+                    context_data["retrieved_memories"].append({
+                        "content": row[0],
+                        "metadata": row[1],
+                        "score": round(float(row[2] or 0.0), 4)
+                    })
             cur.close()
         except Exception as e:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
             print(f"[Context Engine] Failed to query pgvector: {e}")
+
+    # 3b. Proactive Smart Brain: auto-select WikiSkills + Dependencies + Ontology Invariants
+    proactive_block = ""
+    if conn and query_text:
+        try:
+            from domains.skills.brain import recommend_proactive_context
+            rec = recommend_proactive_context(
+                conn=conn,
+                project_code=project_code,
+                intent_text=query_text,
+                locomo_home=locomo_home,
+                embedding_vector=embedding_vector,
+                top_skills=2,
+                include_excerpt=True,
+                workspace_path=project_dir,
+            )
+            context_data["recommended_skills"] = rec.get("recommended_skills") or []
+            context_data["ontology_entities"] = rec.get("ontology_entities") or []
+            proactive_block = rec.get("proactive_prompt_block") or ""
+        except Exception as exc:
+            logger.debug("proactive skill injection skipped in context_engine: %s", exc)
 
     # 4. Susun Grounding Prompt Terstruktur (Digest)
     digest_parts = []
@@ -135,7 +176,11 @@ def gather_project_context(
             digest_parts.append(content)
             digest_parts.append("")
 
-    if not context_data["repo_map_skeleton"] and not context_data["retrieved_memories"]:
+    if proactive_block:
+        digest_parts.append("\n--- PROACTIVE SMART BRAIN (WIKISKILLS & ONTOLOGY INVARIANTS) ---")
+        digest_parts.append(proactive_block)
+
+    if not context_data["repo_map_skeleton"] and not context_data["retrieved_memories"] and not proactive_block:
         digest_parts.append("No specialized code context injected. Base instructions apply.")
 
     context_data["grounding_prompt"] = "\n".join(digest_parts)

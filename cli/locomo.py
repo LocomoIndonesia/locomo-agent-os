@@ -953,6 +953,24 @@ def main():
     p_g_impact.add_argument("--code", default=None, help="Kode unik project")
     p_g_impact.add_argument("--hops", type=int, default=2)
 
+    # skills (WikiSkill CRUD & Proactive Smart Brain)
+    p_skills = subparsers.add_parser("skills", help="Kelola WikiSkills (CRUD, search, recommend, rate)")
+    skills_sub = p_skills.add_subparsers(dest="skills_action")
+    p_s_search = skills_sub.add_parser("search", help="Pencarian semantik WikiSkills")
+    p_s_search.add_argument("query", help="Kata kunci / intent")
+    p_s_search.add_argument("--code", default=None, help="Filter scope project_code")
+    p_s_search.add_argument("--limit", type=int, default=3)
+    p_s_rec = skills_sub.add_parser("recommend", help="Proactive Smart Brain (WikiSkills + Ontology + Gates)")
+    p_s_rec.add_argument("intent", help="Intent tugas saat ini")
+    p_s_rec.add_argument("--code", default=None, help="Kode unik project")
+    p_s_get = skills_sub.add_parser("get", help="Baca isi lengkap skill")
+    p_s_get.add_argument("slug", help="Slug skill")
+    p_s_del = skills_sub.add_parser("delete", help="Hapus skill dari WikiSkills")
+    p_s_del.add_argument("slug", help="Slug skill")
+    p_s_ingest = skills_sub.add_parser("ingest", help="Sinkronkan skills/library ke PostgreSQL")
+    p_s_ingest.add_argument("--force", action="store_true")
+    p_s_ingest.add_argument("--prune", action="store_true")
+
     args = parser.parse_args()
     if args.command == "init":
         init_cmd(args)
@@ -976,8 +994,50 @@ def main():
         scan_cmd(args)
     elif args.command == "graph":
         graph_cmd(args)
+    elif args.command == "skills":
+        skills_cmd(args)
     else:
         parser.print_help()
+
+
+def skills_cmd(args):
+    action = getattr(args, "skills_action", None)
+    if not action:
+        print("Gunakan: locomo skills {search|recommend|get|delete|ingest} ...")
+        sys.exit(2)
+    if action == "search":
+        qs = f"q={urllib.parse.quote(args.query)}&limit={args.limit}"
+        if args.code:
+            qs += f"&project_code={urllib.parse.quote(args.code)}"
+        req = urllib.request.Request(f"{GATEWAY_URL}/skills/search?{qs}", headers=_auth_headers())
+    elif action == "recommend":
+        code = args.code or get_current_project_code()
+        req = urllib.request.Request(
+            f"{GATEWAY_URL}/skills/recommend",
+            data=json.dumps({"project_code": code, "intent": args.intent, "agent_name": "locomo-cli"}).encode("utf-8"),
+            headers=_auth_headers({"Content-Type": "application/json"}),
+            method="POST",
+        )
+    elif action == "get":
+        req = urllib.request.Request(f"{GATEWAY_URL}/skills/{urllib.parse.quote(args.slug)}", headers=_auth_headers())
+    elif action == "delete":
+        req = urllib.request.Request(f"{GATEWAY_URL}/skills/{urllib.parse.quote(args.slug)}", headers=_auth_headers(), method="DELETE")
+    elif action == "ingest":
+        req = urllib.request.Request(
+            f"{GATEWAY_URL}/skills/ingest",
+            data=json.dumps({"force_reindex": bool(args.force), "prune_missing": bool(args.prune)}).encode("utf-8"),
+            headers=_auth_headers({"Content-Type": "application/json"}),
+            method="POST",
+        )
+    else:
+        sys.exit(2)
+
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            print(json.dumps(json.loads(resp.read().decode("utf-8")), indent=2, ensure_ascii=False))
+    except Exception as e:
+        print(f"[-] Skills command gagal: {e}")
+        sys.exit(1)
 
 
 def graph_cmd(args):

@@ -324,6 +324,105 @@ MCP_MANIFEST = {
             }
         },
         {
+            "name": "recommend_proactive_context",
+            "description": "Proactive Smart Brain: merekomendasikan WikiSkills + dependensi + Ontology invariants + Workflow/Gates sesuai intent tugas",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project_code": {"type": "string"},
+                    "intent": {"type": "string"},
+                    "top_skills": {"type": "integer", "default": 3},
+                    "include_ontology": {"type": "boolean", "default": True},
+                    "include_excerpt": {"type": "boolean", "default": True}
+                },
+                "required": ["project_code", "intent"]
+            }
+        },
+        {
+            "name": "search_skills",
+            "description": "Pencarian semantik WikiSkills (pgvector HNSW 1024-dim + Bayesian reliability)",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "q": {"type": "string"},
+                    "project_code": {"type": "string"},
+                    "category": {"type": "string"},
+                    "limit": {"type": "integer", "default": 3}
+                },
+                "required": ["q"]
+            }
+        },
+        {
+            "name": "get_skill_details",
+            "description": "Membaca isi lengkap WikiSkill (Tier 2 Markdown) beserta dependensinya berdasarkan slug",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"slug": {"type": "string"}},
+                "required": ["slug"]
+            }
+        },
+        {
+            "name": "upsert_wiki_skill",
+            "description": "Membuat atau memperbarui WikiSkill / LLM prompt_template skill (auto-embed 1024-dim & versioning)",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "slug": {"type": "string"},
+                    "title": {"type": "string"},
+                    "content": {"type": "string"},
+                    "description": {"type": "string"},
+                    "category": {"type": "string", "default": "general"},
+                    "skill_type": {"type": "string", "enum": ["script", "api_call", "prompt_template", "composite", "instructional"], "default": "instructional"},
+                    "tags": {"type": "array", "items": {"type": "string"}},
+                    "project_code": {"type": "string"},
+                    "is_global": {"type": "boolean", "default": True}
+                },
+                "required": ["slug", "title", "content"]
+            }
+        },
+        {
+            "name": "delete_wiki_skill",
+            "description": "Menghapus WikiSkill dari PostgreSQL berdasarkan slug",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "slug": {"type": "string"},
+                    "remove_disk_file": {"type": "boolean", "default": False}
+                },
+                "required": ["slug"]
+            }
+        },
+        {
+            "name": "rate_skill_execution",
+            "description": "Mencatat hasil eksekusi skill (sukses/gagal) untuk Validation Gating & ranking reliabilitas",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "slug": {"type": "string"},
+                    "success": {"type": "boolean"},
+                    "project_code": {"type": "string"},
+                    "output_summary": {"type": "string"},
+                    "error_message": {"type": "string"}
+                },
+                "required": ["slug", "success"]
+            }
+        },
+        {
+            "name": "execute_llm_skill",
+            "description": "Menjalankan LLM skill bertipe prompt_template/instructional dengan proactive grounding & auto-telemetri",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "slug": {"type": "string"},
+                    "project_code": {"type": "string"},
+                    "input_params": {"type": "object"},
+                    "model": {"type": "string"},
+                    "provider": {"type": "string"}
+                },
+                "required": ["slug", "project_code"]
+            }
+        },
+        {
             "name": "create_orchestration_task",
             "description": "Membuat tugas baru dalam Task Orchestration Scheduler dengan seleksi kapabilitas dan model tiering dinamis",
             "inputSchema": {

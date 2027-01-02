@@ -42,6 +42,23 @@ from domains.graph.router import (
     api_graph_status,
     api_graph_sync,
 )
+from domains.skills.models import (
+    ProactiveRecommendPayload,
+    SkillCreatePayload,
+    SkillExecutePayload,
+    SkillRatePayload,
+    SkillUpdatePayload,
+)
+from domains.skills.router import (
+    api_create_skill,
+    api_delete_skill,
+    api_execute_llm_skill,
+    api_get_skill_details,
+    api_rate_skill_execution,
+    api_recommend_proactive_skills,
+    api_search_skills,
+    api_update_skill,
+)
 
 def build_mcp_api_registry():
     """
@@ -130,4 +147,19 @@ def build_mcp_api_registry():
         "api_graph_impact": api_graph_impact,
         "GraphQueryPayload": GraphQueryPayload,
         "GraphSyncPayload": GraphSyncPayload,
+
+        # WikiSkills CRUD & Proactive Smart Brain
+        "api_search_skills": api_search_skills,
+        "api_get_skill_details": api_get_skill_details,
+        "api_create_skill": api_create_skill,
+        "api_update_skill": api_update_skill,
+        "api_delete_skill": api_delete_skill,
+        "api_rate_skill_execution": api_rate_skill_execution,
+        "api_recommend_proactive_skills": api_recommend_proactive_skills,
+        "api_execute_llm_skill": api_execute_llm_skill,
+        "ProactiveRecommendPayload": ProactiveRecommendPayload,
+        "SkillCreatePayload": SkillCreatePayload,
+        "SkillUpdatePayload": SkillUpdatePayload,
+        "SkillRatePayload": SkillRatePayload,
+        "SkillExecutePayload": SkillExecutePayload,
     }

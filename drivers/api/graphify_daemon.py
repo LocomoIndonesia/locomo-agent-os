@@ -260,6 +260,7 @@ def build_unified_context_bundle(conn, project_code: str, locomo_home: str, task
         "active_tasks": [],
         "open_errors": [],
         "relevant_memories": [],
+        "recommended_skills": [],
         "matched_symbols": [],
         "graph_neighbors": [],
         "structural_skeleton": "",
@@ -360,6 +361,23 @@ def build_unified_context_bundle(conn, project_code: str, locomo_home: str, task
                 cur.close()
             except Exception as _exc:
                 logger.debug("ignored %s", _exc)
+
+    # 2d. Proactive Smart Brain: auto-select top WikiSkills when task_focus is provided
+    if task_focus and conn:
+        try:
+            from domains.skills.brain import recommend_proactive_context
+            rec = recommend_proactive_context(
+                conn=conn,
+                project_code=project_code,
+                intent_text=task_focus,
+                locomo_home=locomo_home,
+                top_skills=3,
+                include_ontology=False,
+                include_excerpt=False,
+            )
+            bundle["recommended_skills"] = rec.get("recommended_skills") or []
+        except Exception as _exc:
+            logger.debug("proactive skills skipped in bundle: %s", _exc)
 
     # 3. Baca symbols.json + Structural Skeleton (Task-Focused Slicing)
     symbols_data: Dict[str, Any] = {}

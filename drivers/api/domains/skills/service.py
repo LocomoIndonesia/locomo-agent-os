@@ -16,12 +16,16 @@ import os
 import re
 import json
 import hashlib
+import shutil
 import time
+from pathlib import Path
 from typing import Dict, Any, List, Optional
+from fastapi import HTTPException
 import requests
 import psycopg2
 
 from core.config import settings
+from core.database import db_connection
 
 OLLAMA_URL = settings.OLLAMA_URL
 EMBEDDING_MODEL = settings.EMBEDDING_MODEL
@@ -316,4 +320,276 @@ def ingest_skills_from_library(
         "skipped": total_skipped,
         "errors": errors,
         "duration_seconds": duration
+    }
+
+
+_SAFE_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,99}$")
+
+
+def validate_skill_slug(slug: str) -> str:
+    s = (slug or "").strip()
+    if not _SAFE_SLUG_RE.fullmatch(s) or ".." in s:
+        raise HTTPException(status_code=400, detail="slug skill tidak valid.")
+    return s
+
+
+def _resolve_skill_disk_dir(locomo_home: str, slug: str) -> Path:
+    safe_slug = validate_skill_slug(slug)
+    lib_root = (Path(locomo_home) / "skills" / "library").resolve()
+    target = (lib_root / safe_slug).resolve()
+    if target == lib_root or not target.is_relative_to(lib_root):
+        raise HTTPException(status_code=400, detail="Path skill keluar dari batas skills/library.")
+    return target
+
+
+def _write_skill_markdown_to_library(locomo_home: str, skill: Dict[str, Any]) -> str:
+    skill_dir = _resolve_skill_disk_dir(locomo_home, skill["slug"])
+    skill_dir.mkdir(parents=True, exist_ok=True)
+    md_path = skill_dir / "SKILL.md"
+    raw = (skill.get("content") or "").strip()
+    if not raw.startswith("---"):
+        tags_csv = ", ".join(skill.get("tags") or [])
+        front = (
+            "---\n"
+            f"name: {skill['slug']}\n"
+            f"description: {skill.get('description') or skill['title']}\n"
+            f"category: {skill.get('category') or 'general'}\n"
+            f"tags: [{tags_csv}]\n"
+            "---\n\n"
+        )
+        raw = front + raw
+    md_path.write_text(raw + "\n", encoding="utf-8")
+    return str(md_path)
+
+
+def create_skill(conn, data: Dict[str, Any], actor: str, locomo_home: str) -> Dict[str, Any]:
+    safe_slug = validate_skill_slug(data["slug"])
+    content = data["content"]
+    content_hash = compute_content_hash(content)
+    parsed = {
+        "slug": safe_slug,
+        "title": data["title"],
+        "description": data.get("description") or "",
+        "category": data.get("category") or "general",
+        "tags": list(data.get("tags") or []),
+        "content": content,
+    }
+    emb = fetch_embedding_from_ollama(build_intent_text(parsed))
+    if not emb:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Gagal menghasilkan embedding_v2 ({EMBEDDING_MODEL}) dari Ollama lokal.",
+        )
+
+    is_global = bool(data.get("is_global", True)) if not data.get("project_code") else bool(data.get("is_global", False))
+    project_code = data.get("project_code") or None
+
+    with conn.cursor() as cur:
+        cur.execute("SELECT 1 FROM wiki_skills WHERE slug = %s;", (safe_slug,))
+        if cur.fetchone():
+            raise HTTPException(status_code=409, detail=f"Skill '{safe_slug}' sudah terdaftar.")
+
+        cur.execute(
+            """
+            INSERT INTO wiki_skills (
+                slug, title, description, category, skill_type, runtime,
+                input_schema, output_schema, code, test_cases,
+                version, is_global, project_code, source_agent,
+                content_hash, tags, content, created_by, updated_at
+            ) VALUES (
+                %s, %s, %s, %s, %s, %s,
+                %s::jsonb, %s::jsonb, %s, %s::jsonb,
+                1, %s, %s, %s,
+                %s, %s, %s, %s, CURRENT_TIMESTAMP
+            )
+            RETURNING id, version, updated_at;
+            """,
+            (
+                safe_slug,
+                data["title"],
+                data.get("description") or "",
+                data.get("category") or "general",
+                data.get("skill_type") or "instructional",
+                data.get("runtime") or "any",
+                json.dumps(data.get("input_schema") or {}),
+                json.dumps(data.get("output_schema") or {}),
+                data.get("code"),
+                json.dumps(data.get("test_cases") or []),
+                is_global,
+                project_code,
+                actor,
+                content_hash,
+                list(data.get("tags") or []),
+                content,
+                actor,
+            ),
+        )
+        skill_id, version, updated_at = cur.fetchone()
+        cur.execute(
+            """
+            INSERT INTO wiki_skill_embeddings (skill_id, embedding_v2, embedding_v2_model, embedded_at, model_used)
+            VALUES (%s, %s, %s, CURRENT_TIMESTAMP, %s);
+            """,
+            (skill_id, emb, EMBEDDING_MODEL, EMBEDDING_MODEL),
+        )
+    conn.commit()
+
+    disk_path = None
+    if data.get("sync_to_library"):
+        disk_path = _write_skill_markdown_to_library(locomo_home, {**parsed, "slug": safe_slug})
+
+    return {
+        "status": "created",
+        "id": str(skill_id),
+        "slug": safe_slug,
+        "version": int(version),
+        "is_global": is_global,
+        "project_code": project_code,
+        "disk_path": disk_path,
+        "updated_at": str(updated_at),
+    }
+
+
+def update_skill(conn, slug: str, patch: Dict[str, Any], actor: str, locomo_home: str) -> Dict[str, Any]:
+    safe_slug = validate_skill_slug(slug)
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT id, title, description, category, skill_type, runtime,
+                   input_schema, output_schema, code, test_cases,
+                   version, is_global, project_code, tags, content, content_hash
+            FROM wiki_skills
+            WHERE slug = %s;
+            """,
+            (safe_slug,),
+        )
+        row = cur.fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail=f"Skill '{safe_slug}' tidak ditemukan.")
+
+        (
+            skill_id, cur_title, cur_desc, cur_cat, cur_type, cur_rt,
+            cur_in, cur_out, cur_code, cur_tests,
+            cur_ver, cur_global, cur_proj, cur_tags, cur_content, cur_hash,
+        ) = row
+
+        new_title = patch["title"] if patch.get("title") is not None else cur_title
+        new_desc = patch["description"] if patch.get("description") is not None else cur_desc
+        new_cat = patch["category"] if patch.get("category") is not None else cur_cat
+        new_type = patch["skill_type"] if patch.get("skill_type") is not None else cur_type
+        new_rt = patch["runtime"] if patch.get("runtime") is not None else cur_rt
+        new_in = patch["input_schema"] if patch.get("input_schema") is not None else (cur_in or {})
+        new_out = patch["output_schema"] if patch.get("output_schema") is not None else (cur_out or {})
+        new_code = patch["code"] if "code" in patch and patch["code"] is not None else cur_code
+        new_tests = patch["test_cases"] if patch.get("test_cases") is not None else (cur_tests or [])
+        new_global = patch["is_global"] if patch.get("is_global") is not None else cur_global
+        new_proj = patch["project_code"] if "project_code" in patch and patch["project_code"] is not None else cur_proj
+        new_tags = patch["tags"] if patch.get("tags") is not None else (cur_tags or [])
+        new_content = patch["content"] if patch.get("content") is not None else cur_content
+        new_hash = compute_content_hash(new_content or "")
+
+        intent_changed = (
+            new_title != cur_title
+            or new_desc != cur_desc
+            or new_cat != cur_cat
+            or list(new_tags) != list(cur_tags or [])
+            or new_hash != cur_hash
+        )
+        emb = None
+        if intent_changed:
+            emb = fetch_embedding_from_ollama(build_intent_text({
+                "slug": safe_slug,
+                "title": new_title,
+                "description": new_desc,
+                "category": new_cat,
+                "tags": new_tags,
+                "content": new_content,
+            }))
+            if not emb:
+                raise HTTPException(
+                    status_code=503,
+                    detail=f"Gagal menghasilkan embedding_v2 ({EMBEDDING_MODEL}) dari Ollama lokal.",
+                )
+
+        cur.execute(
+            """
+            UPDATE wiki_skills
+            SET title = %s, description = %s, category = %s, skill_type = %s, runtime = %s,
+                input_schema = %s::jsonb, output_schema = %s::jsonb, code = %s, test_cases = %s::jsonb,
+                is_global = %s, project_code = %s, tags = %s, content = %s, content_hash = %s,
+                source_agent = %s, version = version + 1, updated_at = CURRENT_TIMESTAMP
+            WHERE id = %s
+            RETURNING version, updated_at;
+            """,
+            (
+                new_title, new_desc, new_cat, new_type, new_rt,
+                json.dumps(new_in), json.dumps(new_out), new_code, json.dumps(new_tests),
+                new_global, new_proj, list(new_tags), new_content, new_hash,
+                actor, skill_id,
+            ),
+        )
+        new_ver, updated_at = cur.fetchone()
+
+        if emb is not None:
+            cur.execute(
+                """
+                UPDATE wiki_skill_embeddings
+                SET embedding_v2 = %s, embedding_v2_model = %s, embedded_at = CURRENT_TIMESTAMP
+                WHERE skill_id = %s;
+                """,
+                (emb, EMBEDDING_MODEL, skill_id),
+            )
+            if cur.rowcount == 0:
+                cur.execute(
+                    """
+                    INSERT INTO wiki_skill_embeddings (skill_id, embedding_v2, embedding_v2_model, embedded_at, model_used)
+                    VALUES (%s, %s, %s, CURRENT_TIMESTAMP, %s);
+                    """,
+                    (skill_id, emb, EMBEDDING_MODEL, EMBEDDING_MODEL),
+                )
+    conn.commit()
+
+    disk_path = None
+    if patch.get("sync_to_library"):
+        disk_path = _write_skill_markdown_to_library(locomo_home, {
+            "slug": safe_slug,
+            "title": new_title,
+            "description": new_desc,
+            "category": new_cat,
+            "tags": new_tags,
+            "content": new_content,
+        })
+
+    return {
+        "status": "updated",
+        "id": str(skill_id),
+        "slug": safe_slug,
+        "version": int(new_ver),
+        "reembedded": emb is not None,
+        "disk_path": disk_path,
+        "updated_at": str(updated_at),
+    }
+
+
+def delete_skill(conn, slug: str, locomo_home: str, remove_disk_file: bool = False) -> Dict[str, Any]:
+    safe_slug = validate_skill_slug(slug)
+    with conn.cursor() as cur:
+        cur.execute("DELETE FROM wiki_skills WHERE slug = %s RETURNING id;", (safe_slug,))
+        row = cur.fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail=f"Skill '{safe_slug}' tidak ditemukan.")
+    conn.commit()
+
+    removed_disk = False
+    if remove_disk_file:
+        skill_dir = _resolve_skill_disk_dir(locomo_home, safe_slug)
+        if skill_dir.is_dir():
+            shutil.rmtree(skill_dir, ignore_errors=True)
+            removed_disk = True
+
+    return {
+        "status": "deleted",
+        "id": str(row[0]),
+        "slug": safe_slug,
+        "removed_disk": removed_disk,
     }

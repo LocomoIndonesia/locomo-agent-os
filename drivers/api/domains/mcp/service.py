@@ -83,6 +83,10 @@ _PROFILE_TOOLS = {
         "list_projects",
         "query_code_graph",
         "get_symbol_impact",
+        "recommend_proactive_context",
+        "search_skills",
+        "get_skill_details",
+        "rate_skill_execution",
     },
 }
 
@@ -144,8 +148,9 @@ def install_mcp(app, api):
         "get_cortex_state", "query_memory", "get_memory_status", "list_worker_agents",
         "lookup_symbol", "list_active_tasks", "list_projects", "registry_list_services",
         "registry_discover_tools", "get_graph_status", "query_code_graph", "get_symbol_impact",
+        "recommend_proactive_context", "search_skills", "get_skill_details",
     }
-    non_destructive = read_only | {"ensure_project_context", "get_repo_map", "sync_code_graph"}
+    non_destructive = read_only | {"ensure_project_context", "get_repo_map", "sync_code_graph", "rate_skill_execution", "upsert_wiki_skill"}
 
     @server.list_tools()
     async def list_tools():
@@ -225,6 +230,53 @@ def install_mcp(app, api):
             fn, positional, kwargs = api["api_graph_sync"], [], {
                 "project_code": args["project_code"],
                 "data": api["GraphSyncPayload"](**s_args),
+            }
+        elif name == "recommend_proactive_context":
+            r_args = dict(args)
+            r_args.setdefault("agent_name", _resolve_mcp_agent_name())
+            fn, positional, kwargs = api["api_recommend_proactive_skills"], [], {
+                "payload": api["ProactiveRecommendPayload"](**r_args),
+            }
+        elif name == "search_skills":
+            fn, positional, kwargs = api["api_search_skills"], [], {
+                "q": args["q"],
+                "limit": args.get("limit", 3),
+                "category": args.get("category"),
+                "project_code": args.get("project_code"),
+            }
+        elif name == "get_skill_details":
+            fn, positional, kwargs = api["api_get_skill_details"], [args["slug"]], {}
+        elif name == "upsert_wiki_skill":
+            from fastapi import HTTPException as _HTTPException
+            slug_val = args["slug"]
+            try:
+                api["api_get_skill_details"](slug_val)
+                u_args = {k: v for k, v in args.items() if k != "slug"}
+                u_args.setdefault("agent_name", _resolve_mcp_agent_name())
+                fn, positional, kwargs = api["api_update_skill"], [slug_val], {
+                    "payload": api["SkillUpdatePayload"](**u_args),
+                }
+            except _HTTPException:
+                c_args = dict(args)
+                c_args.setdefault("agent_name", _resolve_mcp_agent_name())
+                fn, positional, kwargs = api["api_create_skill"], [], {
+                    "payload": api["SkillCreatePayload"](**c_args),
+                }
+        elif name == "delete_wiki_skill":
+            fn, positional, kwargs = api["api_delete_skill"], [args["slug"]], {
+                "remove_disk_file": bool(args.get("remove_disk_file", False)),
+            }
+        elif name == "rate_skill_execution":
+            rt_args = {k: v for k, v in args.items() if k != "slug"}
+            rt_args.setdefault("agent_name", _resolve_mcp_agent_name())
+            fn, positional, kwargs = api["api_rate_skill_execution"], [args["slug"]], {
+                "payload": api["SkillRatePayload"](**rt_args),
+            }
+        elif name == "execute_llm_skill":
+            ex_args = {k: v for k, v in args.items() if k != "slug"}
+            ex_args.setdefault("agent_name", _resolve_mcp_agent_name())
+            fn, positional, kwargs = api["api_execute_llm_skill"], [args["slug"]], {
+                "payload": api["SkillExecutePayload"](**ex_args),
             }
         elif api.get("is_federated_tool_name") and api["is_federated_tool_name"](name):
             caller_for_fed = _resolve_mcp_agent_name()
